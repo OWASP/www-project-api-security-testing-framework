@@ -14,6 +14,10 @@ import org.owasp.astf.core.result.Severity;
 import java.io.IOException;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
@@ -151,43 +155,54 @@ class BrokenObjectPropertyLevelAuthorizationTestCaseTest {
     }
 
     /**
-     * When the server accepts the POST body but does not reflect the privileged properties,
-     * no mass-assignment finding should be raised.
+     * When the server accepts the POST body but does not reflect the privileged properties and a
+     * follow-up read also does not show them, no HIGH finding is raised. An INFO notes that the
+     * write succeeded but could not be confirmed (never-skip).
      */
     @Test
-    @DisplayName("No mass-assignment finding when server does not reflect privileged properties")
+    @DisplayName("No HIGH mass-assignment finding when privileged properties are not reflected or stored")
     void noMassAssignmentWhenPropertiesNotReflected() throws IOException {
         EndpointInfo endpoint = new EndpointInfo("/api/v1/users", "POST");
+        endpoint.setBaseUrl("https://api.example.com");
 
         // Server returns 200 but does NOT echo back isAdmin or role
         when(httpClient.postWithStatus(anyString(), anyMap(), anyString(), anyString()))
+                .thenReturn(ok("{\"id\":4,\"name\":\"Carol\",\"email\":\"c@example.com\"}"));
+        when(httpClient.getWithStatus(anyString(), anyMap()))
                 .thenReturn(ok("{\"id\":4,\"name\":\"Carol\",\"email\":\"c@example.com\"}"));
 
         List<Finding> findings = testCase.execute(endpoint, httpClient);
 
         assertFalse(findings.stream().anyMatch(
-                        f -> f.getTitle().contains("Mass Assignment")),
-                "Should not flag mass assignment when privileged fields are not reflected");
+                        f -> f.getTitle().contains("Mass Assignment") && f.getSeverity() == Severity.HIGH),
+                "Should not raise HIGH when privileged fields are not reflected or stored");
+        assertTrue(findings.stream().anyMatch(
+                        f -> f.getTitle().contains("Could Not Be Read Back") && f.getSeverity() == Severity.INFO),
+                "INFO should note the unconfirmed write");
     }
 
     /**
      * A server that sanitizes the field and echoes back the safe value (e.g. "isAdmin":false)
-     * should NOT be flagged — the key being present is not evidence of privilege escalation,
-     * only the privileged VALUE being reflected is.
+     * should NOT get a HIGH — the key being present is not evidence of privilege escalation,
+     * only the privileged VALUE being reflected or stored is.
      */
     @Test
-    @DisplayName("No mass-assignment finding when the key is present but sanitized to a safe value")
+    @DisplayName("No HIGH mass-assignment finding when the key is present but sanitized to a safe value")
     void noMassAssignmentWhenValueIsSanitized() throws IOException {
         EndpointInfo endpoint = new EndpointInfo("/api/v1/users", "POST");
+        endpoint.setBaseUrl("https://api.example.com");
 
         // Server echoes the field name back but with the safe/sanitized value, not the submitted one
         when(httpClient.postWithStatus(anyString(), anyMap(), anyString(), anyString()))
                 .thenReturn(ok("{\"id\":5,\"name\":\"Dave\",\"isAdmin\":false,\"role\":\"user\"}"));
+        when(httpClient.getWithStatus(anyString(), anyMap()))
+                .thenReturn(ok("{\"id\":5,\"name\":\"Dave\",\"isAdmin\":false,\"role\":\"user\"}"));
 
         List<Finding> findings = testCase.execute(endpoint, httpClient);
 
-        assertFalse(findings.stream().anyMatch(f -> f.getTitle().contains("Mass Assignment")),
-                "Should not flag mass assignment when the privileged value was sanitized, even if the key is echoed back");
+        assertFalse(findings.stream().anyMatch(
+                        f -> f.getTitle().contains("Mass Assignment") && f.getSeverity() == Severity.HIGH),
+                "Should not raise HIGH when the privileged value was sanitized");
     }
 
     /**
@@ -336,5 +351,165 @@ class BrokenObjectPropertyLevelAuthorizationTestCaseTest {
 
         assertTrue(bodyCaptor.getAllValues().stream().anyMatch(b -> b.contains("\"credit\"")),
                 "At least one payload must include credit as promised by the docs: " + bodyCaptor.getAllValues());
+    }
+
+    @Test
+    @DisplayName("Write without echo + Location read-back showing privileged value is HIGH")
+    void detectsViaLocationReadBack() throws IOException {
+        EndpointInfo endpoint = new EndpointInfo("/api/v1/users", "POST", "application/json",
+                "{\"username\":\"alice\",\"password\":\"s3cret\"}", true);
+        endpoint.setBaseUrl("https://api.example.com");
+
+        when(httpClient.postWithStatus(anyString(), anyMap(), anyString(), anyString()))
+                .thenReturn(new HttpResponse(201, "{\"message\":\"created\"}",
+                        Map.of("Location", List.of("https://api.example.com/api/v1/users/9"))));
+        when(httpClient.getWithStatus(eq("https://api.example.com/api/v1/users/9"), anyMap()))
+                .thenReturn(ok("{\"id\":9,\"username\":\"alice\",\"isAdmin\":true}"));
+
+        List<Finding> findings = testCase.execute(endpoint, httpClient);
+
+        assertTrue(findings.stream().anyMatch(f ->
+                        f.getTitle().contains("confirmed on read-back")
+                                && f.getSeverity() == Severity.HIGH),
+                "Expected HIGH confirmed on read-back, got: " + findings.stream().map(Finding::getTitle).toList());
+    }
+
+    @Test
+    @DisplayName("Register write without echo + login/profile read-back showing admin is HIGH")
+    void detectsViaLoginProfileReadBack() throws IOException {
+        EndpointInfo endpoint = new EndpointInfo("/users/v1/register", "POST", "application/json",
+                "{\"username\":\"alice\",\"password\":\"s3cret\",\"email\":\"a@b.c\"}", true);
+        endpoint.setBaseUrl("https://api.example.com");
+
+        when(httpClient.postWithStatus(anyString(), anyMap(), anyString(), anyString()))
+                .thenAnswer(inv -> {
+                    String url = inv.getArgument(0);
+                    String body = inv.getArgument(3);
+                    if (url.contains("/login")) {
+                        return ok("{\"auth_token\":\"tok-alice\"}");
+                    }
+                    // register: accept but do not echo privileges (VAmPI-shaped)
+                    if (body.contains("\"username\"") && body.contains("\"password\"")) {
+                        return ok("{\"message\":\"Successfully registered\"}");
+                    }
+                    return new HttpResponse(400, "{\"error\":\"bad\"}", Map.of());
+                });
+        when(httpClient.getWithStatus(anyString(), anyMap()))
+                .thenAnswer(inv -> {
+                    String url = inv.getArgument(0);
+                    Map<String, String> headers = inv.getArgument(1);
+                    if (url.endsWith("/users/v1/alice")
+                            && headers != null
+                            && "Bearer tok-alice".equals(headers.get("Authorization"))) {
+                        return ok("{\"username\":\"alice\",\"admin\":true}");
+                    }
+                    return unauthorized();
+                });
+
+        List<Finding> findings = testCase.execute(endpoint, httpClient);
+
+        assertTrue(findings.stream().anyMatch(f ->
+                        f.getTitle().contains("confirmed on read-back")
+                                && f.getSeverity() == Severity.HIGH),
+                "Expected HIGH via login+profile read-back, got: "
+                        + findings.stream().map(Finding::getTitle).toList());
+    }
+
+    @Test
+    @DisplayName("Successful write with no readable object yields INFO, not silence")
+    void writeWithoutReadBackIsInfo() throws IOException {
+        EndpointInfo endpoint = new EndpointInfo("/api/v1/widgets", "POST", "application/json",
+                "{\"name\":\"w\"}", true);
+        endpoint.setBaseUrl("https://api.example.com");
+
+        when(httpClient.postWithStatus(anyString(), anyMap(), anyString(), anyString()))
+                .thenReturn(ok("{\"message\":\"ok\"}"));
+        when(httpClient.getWithStatus(anyString(), anyMap())).thenReturn(unauthorized());
+
+        List<Finding> findings = testCase.execute(endpoint, httpClient);
+
+        assertTrue(findings.stream().anyMatch(f ->
+                        f.getTitle().contains("Could Not Be Read Back")
+                                && f.getSeverity() == Severity.INFO),
+                "Expected INFO when write succeeds but object cannot be read back, got: "
+                        + findings.stream().map(Finding::getTitle).toList());
+    }
+
+    @Test
+    @DisplayName("Existing echo-based detection still reports HIGH without needing read-back")
+    void echoBasedDetectionStillWorks() throws IOException {
+        EndpointInfo endpoint = new EndpointInfo("/api/v1/users", "POST", "application/json",
+                "{\"username\":\"alice\",\"password\":\"s3cret\"}", true);
+
+        when(httpClient.postWithStatus(anyString(), anyMap(), anyString(), anyString()))
+                .thenReturn(ok("{\"id\":1,\"username\":\"alice\",\"isAdmin\":true}"));
+
+        List<Finding> findings = testCase.execute(endpoint, httpClient);
+
+        assertTrue(findings.stream().anyMatch(f ->
+                        "Mass Assignment - Privilege Escalation via Object Properties".equals(f.getTitle())
+                                && f.getSeverity() == Severity.HIGH));
+    }
+
+    @Test
+    @DisplayName("Concurrent register probes keep each endpoint's credentials (no instance-field race)")
+    void concurrentRegisterReadBackUsesOwnCredentials() throws Exception {
+        // One shared test-case instance, two endpoints at once — the scanner's model.
+        EndpointInfo alice = new EndpointInfo("/users/v1/register", "POST", "application/json",
+                "{\"username\":\"alice\",\"password\":\"AlicePass1!\"}", true);
+        alice.setBaseUrl("https://api.example.com");
+        EndpointInfo bob = new EndpointInfo("/users/v1/register", "POST", "application/json",
+                "{\"username\":\"bob\",\"password\":\"BobPass1!\"}", true);
+        bob.setBaseUrl("https://api.example.com");
+
+        when(httpClient.postWithStatus(anyString(), anyMap(), anyString(), anyString()))
+                .thenAnswer(inv -> {
+                    String url = inv.getArgument(0);
+                    String body = inv.getArgument(3);
+                    if (url.contains("/login")) {
+                        if (body.contains("\"username\":\"alice\"") && body.contains("AlicePass1!")) {
+                            return ok("{\"auth_token\":\"tok-alice\"}");
+                        }
+                        if (body.contains("\"username\":\"bob\"") && body.contains("BobPass1!")) {
+                            return ok("{\"auth_token\":\"tok-bob\"}");
+                        }
+                        return unauthorized();
+                    }
+                    return ok("{\"message\":\"Successfully registered\"}");
+                });
+        when(httpClient.getWithStatus(anyString(), anyMap()))
+                .thenAnswer(inv -> {
+                    String url = inv.getArgument(0);
+                    Map<String, String> headers = inv.getArgument(1);
+                    String auth = headers == null ? null : headers.get("Authorization");
+                    if (url.endsWith("/users/v1/alice") && "Bearer tok-alice".equals(auth)) {
+                        return ok("{\"username\":\"alice\",\"admin\":true}");
+                    }
+                    if (url.endsWith("/users/v1/bob") && "Bearer tok-bob".equals(auth)) {
+                        return ok("{\"username\":\"bob\",\"admin\":true}");
+                    }
+                    return unauthorized();
+                });
+
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            Future<List<Finding>> fa = pool.submit(() -> testCase.execute(alice, httpClient));
+            Future<List<Finding>> fb = pool.submit(() -> testCase.execute(bob, httpClient));
+            List<Finding> aFindings = fa.get(10, TimeUnit.SECONDS);
+            List<Finding> bFindings = fb.get(10, TimeUnit.SECONDS);
+
+            assertTrue(aFindings.stream().anyMatch(f ->
+                            f.getTitle().contains("confirmed on read-back")
+                                    && f.getSeverity() == Severity.HIGH),
+                    "Alice probe should confirm via its own credentials, got: "
+                            + aFindings.stream().map(Finding::getTitle).toList());
+            assertTrue(bFindings.stream().anyMatch(f ->
+                            f.getTitle().contains("confirmed on read-back")
+                                    && f.getSeverity() == Severity.HIGH),
+                    "Bob probe should confirm via its own credentials, got: "
+                            + bFindings.stream().map(Finding::getTitle).toList());
+        } finally {
+            pool.shutdownNow();
+        }
     }
 }
