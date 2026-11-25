@@ -1002,7 +1002,17 @@ public class HttpClient {
      */
     public HttpResponse sendWithStatusNoAuth(String method, String url, String contentType, String body)
             throws IOException {
-        return executeRequestWithStatus(buildBareRequest(method, url, contentType, body, Map.of()), noAuthClient);
+        return sendWithStatusNoAuth(method, url, contentType, body, Map.of());
+    }
+
+    /**
+     * Like {@link #sendWithStatusNoAuth(String, String, String, String)}, plus {@code extraHeaders}
+     * (for example forged webhook signature headers) with no scan credentials attached.
+     */
+    public HttpResponse sendWithStatusNoAuth(String method, String url, String contentType, String body,
+                                             Map<String, String> extraHeaders) throws IOException {
+        Map<String, String> headers = extraHeaders != null ? extraHeaders : Map.of();
+        return executeRequestWithStatus(buildBareRequest(method, url, contentType, body, headers), noAuthClient);
     }
 
     /** String-body GET variant of {@link #getWithStatusNoAuth(String)}, for callers that only need the response body. */
