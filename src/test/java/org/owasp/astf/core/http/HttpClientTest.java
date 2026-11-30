@@ -387,6 +387,23 @@ class HttpClientTest {
     }
 
     @Test
+    @DisplayName("sendWithStatusNoAuth with extra headers sends them and still omits the bearer token")
+    void testSendWithStatusNoAuthExtraHeaders() throws Exception {
+        config.setBearerToken("secret-token");
+        client = new HttpClient(config);
+        server.enqueue(new MockResponse().setResponseCode(405));
+
+        client.sendWithStatusNoAuth("POST", server.url("/api/users").toString(), "application/json", "{}",
+                Map.of("X-HTTP-Method-Override", "DELETE"));
+
+        RecordedRequest recorded = server.takeRequest();
+        assertNull(recorded.getHeader("Authorization"));
+        assertEquals("POST", recorded.getMethod());
+        assertEquals("DELETE", recorded.getHeader("X-HTTP-Method-Override"));
+        assertEquals("{}", recorded.getBody().readUtf8());
+    }
+
+    @Test
     @DisplayName("putWithStatusNoAuth should omit the configured bearer token")
     void testPutWithStatusNoAuthOmitsBearerToken() throws Exception {
         config.setBearerToken("secret-token");
