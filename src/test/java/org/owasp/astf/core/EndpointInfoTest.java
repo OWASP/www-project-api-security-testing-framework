@@ -39,6 +39,23 @@ class EndpointInfoTest {
     }
 
     @Test
+    @DisplayName("getFullUrl keeps percent-escapes that are already in the path")
+    void testGetFullUrlKeepsExistingPercentEscapes() {
+        EndpointInfo endpoint = new EndpointInfo("/files/annual%20report/users/a%40b.com", "GET");
+        endpoint.setBaseUrl("http://127.0.0.1:5002");
+
+        assertEquals("http://127.0.0.1:5002/files/annual%20report/users/a%40b.com", endpoint.getFullUrl());
+    }
+
+    @Test
+    @DisplayName("getFullUrl still encodes characters around existing escapes, including a bare '%'")
+    void testGetFullUrlEncodesAroundExistingEscapes() {
+        EndpointInfo endpoint = new EndpointInfo("/a b%2Fc/{id}/100%", "GET");
+
+        assertEquals("/a%20b%2Fc/%7Bid%7D/100%25", endpoint.getFullUrl());
+    }
+
+    @Test
     @DisplayName("resolvedFromTemplate defaults to false and reflects setter changes")
     void testResolvedFromTemplateFlag() {
         EndpointInfo endpoint = new EndpointInfo("/users/v1/{username}", "GET");
