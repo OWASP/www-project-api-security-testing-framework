@@ -2,6 +2,8 @@ package org.owasp.astf.reporting;
 
 import java.io.IOException;
 import java.nio.file.Paths;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -82,7 +84,9 @@ public class SarifReportGenerator implements ReportGenerator {
             rule.set("help", help);
 
             ObjectNode properties = mapper.createObjectNode();
-            properties.put("tags", "owasp-api-top10");
+            ArrayNode tags = properties.putArray("tags");
+            tags.add("security");
+            tags.add("owasp-api-top10");
             properties.put("security-severity", toSecuritySeverityScore(f.getSeverity()));
             rule.set("properties", properties);
 
@@ -116,7 +120,7 @@ public class SarifReportGenerator implements ReportGenerator {
             ObjectNode logicalLocation = mapper.createObjectNode();
             logicalLocation.put("name", f.getEndpoint());
             logicalLocation.put("kind", "member");
-            location.set("logicalLocation", logicalLocation);
+            location.putArray("logicalLocations").add(logicalLocation);
             locations.add(location);
             resultNode.set("locations", locations);
 
@@ -136,10 +140,10 @@ public class SarifReportGenerator implements ReportGenerator {
         ObjectNode invocation = mapper.createObjectNode();
         invocation.put("executionSuccessful", true);
         if (result.getScanStartTime() != null) {
-            invocation.put("startTimeUtc", result.getScanStartTime().toString());
+            invocation.put("startTimeUtc", toUtc(result.getScanStartTime()));
         }
         if (result.getScanEndTime() != null) {
-            invocation.put("endTimeUtc", result.getScanEndTime().toString());
+            invocation.put("endTimeUtc", toUtc(result.getScanEndTime()));
         }
         invocations.add(invocation);
         run.set("invocations", invocations);
@@ -155,6 +159,11 @@ public class SarifReportGenerator implements ReportGenerator {
         String content = generate(result);
         ReportFileWriter.write(Paths.get(outputPath), content);
         logger.info("SARIF report written to {}", outputPath);
+    }
+
+    /** Scan times are local wall-clock times; SARIF wants an RFC 3339 UTC timestamp. */
+    private String toUtc(LocalDateTime time) {
+        return time.atZone(ZoneId.systemDefault()).toInstant().toString();
     }
 
     private String toSarifLevel(Severity severity) {
