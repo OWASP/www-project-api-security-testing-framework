@@ -163,6 +163,9 @@ Usage: astf [-hvV] [--no-discovery] [--api-key=<apiKey>]
 | `--config` | `-c` | Path to YAML/JSON config file | — |
 | `--format` | `-f` | Output: `JSON`, `HTML`, `SARIF`, `XML` | `JSON` |
 | `--output` | `-o` | Output file path | stdout |
+| `--evidence-log` | | Record every HTTP request and response of the scan to this file as JSON Lines, tagged with the check that sent it (see [Evidence log](#evidence-log-every-request-and-response)). Config key: `evidenceLog` | — |
+| `--evidence-har` | | Record the same exchanges as a HAR 1.2 file for OWASP ZAP or browser developer tools. Config key: `evidenceHar` | — |
+| `--evidence-include-secrets` | | Do not redact credentials, cookies and token-like values in the evidence files. Config key: `evidenceIncludeSecrets` | off |
 | `--token` | | Bearer token (`Authorization: Bearer …`) | — |
 | `--secondary-token` | | Bearer token for a **second, distinct** authenticated identity — enables cross-user BOLA testing (see [Testing Guidelines](docs/TESTING_GUIDELINES.md#authorization-testing-methodologies)) | — |
 | `--allow-destructive` | | Let the BOLA checks send the endpoint's own `PUT`/`PATCH`/`DELETE`/`POST`. Without it they use a read-only `GET` on the same URL and report any check they had to hold back. Use only against test accounts whose data may be changed or deleted. Config key: `allowDestructive` | off |
@@ -311,6 +314,39 @@ Every finding contains these key fields (shown using a real crAPI result):
 | `recommendation` | Framework-specific fix instructions for the developer |
 | `testCaseId` | Which ASTF check triggered — maps to an OWASP category |
 | `endpoint` | The exact method + path to patch |
+
+### Evidence log: every request and response
+
+To check a finding yourself, without putting a proxy in front of ASTF, record the scan's HTTP traffic:
+
+```bash
+java -jar astf.jar -u https://api.example.com --token "$API_TOKEN" -f HTML -o report.html \
+  --evidence-log evidence.jsonl --evidence-har evidence.har
+```
+
+- `--evidence-log` writes one JSON object per line and per exchange. Lines are written as the scan runs, so the file is usable even if the scan is interrupted.
+- `--evidence-har` writes the same exchanges as a [HAR 1.2](http://www.softwareishard.com/blog/har-12-spec/) file, which OWASP ZAP can import ("Import a HAR") and the Network panel of browser developer tools can open. It is complete when the scan ends.
+- Every request is recorded as it went on the wire, after cookies were added and credentials were kept on the target: redirects and the Basic Auth retry show up as separate hops with the same `call` number, and a request that got no response (refused connection, TLS failure, timeout) is recorded with its `error`.
+- Each exchange carries `check` (the test case id, or `discovery` / `path-resolution` for the scan phases before the checks) and `endpoint` (the endpoint under test, as in the finding). The HAR file has them as `_check` and `_endpoint`.
+- Bodies are cut at 64 KB, flagged with `"truncated": true` (a `comment` in HAR). gzip responses are recorded decoded; binary bodies are base64 with `"encoding": "base64"`.
+- Secrets are redacted by default: the `Authorization` value (its scheme is kept, for example `Bearer [REDACTED]`), `Proxy-Authorization`, cookie values in `Cookie` and `Set-Cookie`, the API-key header and the other custom headers you configured (except `Accept`, `Content-Type`, `User-Agent`, `Accept-Language` and `Accept-Encoding`), headers whose name contains `token`, `key`, `secret`, `password`, `session`, `signature`, `credential` or `auth` (but not `WWW-Authenticate`, which is kept because it explains a rejection), token-like query and form parameters, JSON string values under keys such as `password`, `newPassword`, `client_secret`, `access_token` or `api-key`, and the exact values of the token, secondary token, API key and Basic Auth password wherever they appear. Configured values shorter than 4 characters are only redacted in those places, not everywhere. `--evidence-include-secrets` turns redaction off; the files are then as sensitive as the credentials.
+- The files are readable by their owner only, like the reports. An existing file is replaced.
+
+All exchanges behind one finding, with `jq`:
+
+```bash
+jq -c 'select(.check == "ASTF-API2-2023" and .endpoint == "GET /api/items")
+       | {call, method: .request.method, url: .request.url, status: .response.status, error}' evidence.jsonl
+```
+
+Each line looks like this (shortened):
+
+```json
+{"seq":12,"call":9,"check":"ASTF-API2-2023","endpoint":"GET /api/items","started":"2026-12-05T10:15:02.114Z","durationMs":8,
+ "request":{"method":"GET","url":"https://api.example.com/api/items","headers":[{"name":"Authorization","value":"Bearer [REDACTED]"}]},
+ "response":{"status":200,"message":"OK","protocol":"http/1.1","headers":[{"name":"Content-Type","value":"application/json"}],
+             "body":{"text":"[{\"id\":1}]","size":10,"truncated":false}}}
+```
 
 ---
 

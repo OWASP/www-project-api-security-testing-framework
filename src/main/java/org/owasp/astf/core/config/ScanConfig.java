@@ -77,6 +77,12 @@ public class ScanConfig {
     private int maxFindings = 0;
     private List<String> excludeSeverities;
 
+    // Evidence files recording every HTTP exchange (JSON Lines and HAR); null when not requested.
+    private String evidenceLogFile;
+    private String evidenceHarFile;
+    // Off by default: evidence files have credentials, cookies and token-like values redacted.
+    private boolean evidenceIncludeSecrets = false;
+
     /**
      * Creates a new scan configuration with default settings.
      */
@@ -726,6 +732,62 @@ public class ScanConfig {
      */
     public void setExcludeSeverities(List<String> excludeSeverities) {
         this.excludeSeverities = excludeSeverities;
+    }
+
+    // Evidence settings getters/setters
+
+    /**
+     * Gets the JSON Lines file that records every HTTP request and response of the scan.
+     *
+     * @return The file path, or null when no JSON Lines evidence is written
+     */
+    public String getEvidenceLogFile() {
+        return evidenceLogFile;
+    }
+
+    /**
+     * Sets the JSON Lines file that records every HTTP request and response of the scan.
+     *
+     * @param evidenceLogFile The file path, or null to write none
+     */
+    public void setEvidenceLogFile(String evidenceLogFile) {
+        this.evidenceLogFile = evidenceLogFile;
+    }
+
+    /**
+     * Gets the HAR file that records every HTTP request and response of the scan.
+     *
+     * @return The file path, or null when no HAR evidence is written
+     */
+    public String getEvidenceHarFile() {
+        return evidenceHarFile;
+    }
+
+    /**
+     * Sets the HAR file that records every HTTP request and response of the scan.
+     *
+     * @param evidenceHarFile The file path, or null to write none
+     */
+    public void setEvidenceHarFile(String evidenceHarFile) {
+        this.evidenceHarFile = evidenceHarFile;
+    }
+
+    /**
+     * Checks whether evidence files keep credentials, cookies and other secrets unredacted.
+     *
+     * @return true if secrets are written as sent
+     */
+    public boolean isEvidenceIncludeSecrets() {
+        return evidenceIncludeSecrets;
+    }
+
+    /**
+     * Sets whether evidence files keep credentials, cookies and other secrets unredacted.
+     *
+     * @param evidenceIncludeSecrets true to write secrets as sent
+     */
+    public void setEvidenceIncludeSecrets(boolean evidenceIncludeSecrets) {
+        this.evidenceIncludeSecrets = evidenceIncludeSecrets;
     }
 
     /**

@@ -33,6 +33,16 @@ class EvidenceMaskingTest {
     }
 
     @Test
+    void formParametersMaskTokenLikeNamesIncludingTheFirst() {
+        assertEquals("password=[REDACTED]&username=bob",
+                EvidenceMasking.maskFormParameters("password=hunter2&username=bob"));
+        assertEquals("username=bob&client_secret=[REDACTED]&grant_type=password",
+                EvidenceMasking.maskFormParameters("username=bob&client_secret=s3&grant_type=password"));
+        assertEquals("q=search", EvidenceMasking.maskFormParameters("q=search"));
+        assertNull(EvidenceMasking.maskFormParameters(null));
+    }
+
+    @Test
     void locationMasksMoreCredentialNamesAndUserInfo() {
         assertEquals("https://h/cb?pwd=[REDACTED]&ticket=[REDACTED]",
                 EvidenceMasking.maskLocation("https://h/cb?pwd=x&ticket=ST-123"));
