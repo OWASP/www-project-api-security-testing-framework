@@ -7,6 +7,7 @@ import java.nio.file.Files;
 import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
 import java.util.function.Function;
@@ -65,10 +66,16 @@ public class ConfigLoader {
      * String values may reference environment variables as {@code $(NAME)}. A reference to a
      * variable that is not set fails the load; write {@code $$(NAME)} for a literal {@code $(NAME)}.
      * </p>
+     * <p>
+     * A key that ASTF does not read (a typo, a nested section, a credential that is only taken
+     * from the command line) fails the load rather than being ignored. See {@link ConfigKeyCheck}.
+     * </p>
      *
      * @param filePath The path to the configuration file
      * @return The scan configuration
      * @throws IOException If the file cannot be read or parsed, or references an unset variable
+     * @throws IllegalArgumentException If the file has keys that ASTF does not read, or a YAML or
+     *     JSON file does not hold a mapping of keys to values
      */
     public ScanConfig loadFromFile(String filePath) throws IOException {
         File file = new File(filePath);
@@ -80,13 +87,9 @@ public class ConfigLoader {
 
         // Determine file type by extension
         if (filePath.endsWith(".yaml") || filePath.endsWith(".yml")) {
-            JsonNode root = yamlMapper.readTree(file);
-            substitutor.substitute(root);
-            parseJsonConfig(root, config);
+            parseTree(yamlMapper.readTree(file), filePath, config);
         } else if (filePath.endsWith(".json")) {
-            JsonNode root = jsonMapper.readTree(file);
-            substitutor.substitute(root);
-            parseJsonConfig(root, config);
+            parseTree(jsonMapper.readTree(file), filePath, config);
         } else if (filePath.endsWith(".properties")) {
             Properties props = new Properties();
             try (FileInputStream fis = new FileInputStream(file)) {
@@ -95,13 +98,29 @@ public class ConfigLoader {
             for (String key : props.stringPropertyNames()) {
                 props.setProperty(key, substitutor.substitute(props.getProperty(key), key));
             }
-            parsePropertiesConfig(props, config);
+            Properties tracked = ConfigKeyCheck.track(props);
+            parsePropertiesConfig(tracked, config);
+            ConfigKeyCheck.rejectUnknownKeys(tracked, filePath);
         } else {
             throw new IOException("Unsupported configuration file format: " + filePath);
         }
 
         logger.info("Loaded configuration from file: {}", filePath);
         return config;
+    }
+
+    private void parseTree(JsonNode root, String filePath, ScanConfig config) throws IOException {
+        if (root == null || root.isMissingNode() || root.isNull()) {
+            return; // an empty file: nothing to configure
+        }
+        if (!root.isObject()) {
+            throw new IllegalArgumentException("Config file " + filePath + " must hold key: value settings"
+                    + " at the top level, not " + root.getNodeType().toString().toLowerCase(Locale.ROOT));
+        }
+        substitutor.substitute(root);
+        JsonNode tracked = ConfigKeyCheck.track(root);
+        parseJsonConfig(tracked, config);
+        ConfigKeyCheck.rejectUnknownKeys(tracked, filePath);
     }
 
     /**
@@ -308,23 +327,26 @@ public class ConfigLoader {
         if (root.has("endpoints") && root.get("endpoints").isArray()) {
             List<EndpointInfo> inlineEndpoints = new ArrayList<>();
             root.get("endpoints").forEach(node -> {
+                // Every key is looked up before the entry is checked, so the keys of a skipped
+                // entry are not reported as unknown (see ConfigKeyCheck).
                 String path = node.has("path") ? node.get("path").asText() : null;
+                String method = node.has("method") ? node.get("method").asText().toUpperCase() : "GET";
+
+                // Support explicit auth flag: auth: false OR requiresAuthentication: false
+                // (auth wins if both are set). Defaults to true so that unmarked endpoints are
+                // tested for auth controls.
+                JsonNode auth = node.get("auth");
+                JsonNode requiresAuthentication = node.get("requiresAuthentication");
+                JsonNode authFlag = auth != null ? auth : requiresAuthentication;
+                boolean requiresAuth = authFlag == null || authFlag.asBoolean(true);
+
+                JsonNode body = node.get("requestBody");
+
                 if (path == null || path.isBlank()) {
                     logger.warn("Skipping inline endpoint with missing or blank path: {}", node);
                     return;
                 }
-                String method = node.has("method") ? node.get("method").asText().toUpperCase() : "GET";
-
-                // Support explicit auth flag: auth: false OR requiresAuthentication: false
-                // Defaults to true so that unmarked endpoints are tested for auth controls.
-                boolean requiresAuth = true;
-                if (node.has("auth")) {
-                    requiresAuth = node.get("auth").asBoolean(true);
-                } else if (node.has("requiresAuthentication")) {
-                    requiresAuth = node.get("requiresAuthentication").asBoolean(true);
-                }
-
-                String requestBody = parseInlineRequestBody(node, path);
+                String requestBody = parseInlineRequestBody(body, path);
 
                 inlineEndpoints.add(new EndpointInfo(path, method, "application/json", requestBody, requiresAuth));
             });
@@ -362,12 +384,11 @@ public class ConfigLoader {
      * yields {@code null}, which keeps the previous behavior.
      * </p>
      *
-     * @param node The inline endpoint node
+     * @param body The entry's {@code requestBody} value, or null when it has none
      * @param path The endpoint path, used for logging
      * @return The request body, or null if none was given
      */
-    private String parseInlineRequestBody(JsonNode node, String path) {
-        JsonNode body = node.get("requestBody");
+    private String parseInlineRequestBody(JsonNode body, String path) {
         if (body == null || body.isNull()) {
             return null;
         }

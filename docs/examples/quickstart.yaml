@@ -1,12 +1,10 @@
-# Minimal config — scan a JWT-protected API
-target:
-  url: "https://api.example.com"
-  discoveryEnabled: true
-
-auth:
-  bearerToken: "YOUR_TOKEN_HERE"
-
-output:
-  format: "HTML"
-  file: "report.html"
-  verbose: true
+# Minimal config: scan a token-protected API and write an HTML report.
+#
+#   java -jar astf-v2.0.2.jar -c quickstart.yaml --token "$API_TOKEN"
+#
+# The token goes on the command line: bearer tokens, API keys and client
+# certificates are not read from config files. Keys are flat and case-sensitive;
+# scan-config.yaml shows every supported key.
+targetUrl: "https://api.example.com"
+outputFormat: "HTML"
+outputFile: "report.html"
