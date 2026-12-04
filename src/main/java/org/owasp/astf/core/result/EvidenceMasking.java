@@ -35,6 +35,20 @@ public final class EvidenceMasking {
         return pair.substring(0, eq + 1) + MARKER + rest;
     }
 
+    /**
+     * Masks the values of token-like parameters in an {@code application/x-www-form-urlencoded}
+     * body (e.g. {@code username=bob&password=x}), using the same parameter names as
+     * {@link #maskLocation}.
+     */
+    public static String maskFormParameters(String form) {
+        if (form == null) {
+            return null;
+        }
+        // TOKEN_PARAM expects a separator before each name; the first parameter has none.
+        Matcher m = TOKEN_PARAM.matcher("&" + form);
+        return m.replaceAll(r -> Matcher.quoteReplacement(r.group(1) + MARKER)).substring(1);
+    }
+
     /** Masks the values of token-like query or fragment parameters in a Location header (e.g. ?token=x, #access_token=x). */
     public static String maskLocation(String location) {
         if (location == null) {

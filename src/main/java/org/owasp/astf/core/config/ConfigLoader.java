@@ -226,6 +226,18 @@ public class ConfigLoader {
             config.setOpenApiSpec(root.get("openApiSpec").asText().trim());
         }
 
+        if (root.has("evidenceLog") && !root.get("evidenceLog").asText().isBlank()) {
+            config.setEvidenceLogFile(root.get("evidenceLog").asText().trim());
+        }
+
+        if (root.has("evidenceHar") && !root.get("evidenceHar").asText().isBlank()) {
+            config.setEvidenceHarFile(root.get("evidenceHar").asText().trim());
+        }
+
+        if (root.has("evidenceIncludeSecrets")) {
+            config.setEvidenceIncludeSecrets(root.get("evidenceIncludeSecrets").asBoolean());
+        }
+
         if (root.has("allowDestructive")) {
             config.setAllowDestructive(root.get("allowDestructive").asBoolean());
         }
@@ -422,6 +434,18 @@ public class ConfigLoader {
 
         if (props.containsKey("discoveryEnabled")) {
             config.setDiscoveryEnabled(Boolean.parseBoolean(props.getProperty("discoveryEnabled")));
+        }
+
+        if (props.containsKey("evidenceLog") && !props.getProperty("evidenceLog").isBlank()) {
+            config.setEvidenceLogFile(props.getProperty("evidenceLog").trim());
+        }
+
+        if (props.containsKey("evidenceHar") && !props.getProperty("evidenceHar").isBlank()) {
+            config.setEvidenceHarFile(props.getProperty("evidenceHar").trim());
+        }
+
+        if (props.containsKey("evidenceIncludeSecrets")) {
+            config.setEvidenceIncludeSecrets(Boolean.parseBoolean(props.getProperty("evidenceIncludeSecrets").trim()));
         }
 
         if (props.containsKey("allowDestructive")) {

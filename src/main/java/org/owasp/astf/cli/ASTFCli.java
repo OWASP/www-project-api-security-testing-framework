@@ -1,6 +1,7 @@
 package org.owasp.astf.cli;
 
 import java.io.IOException;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Callable;
@@ -12,6 +13,7 @@ import org.owasp.astf.core.Scanner;
 import org.owasp.astf.core.VersionInfo;
 import org.owasp.astf.core.config.ConfigLoader;
 import org.owasp.astf.core.config.ScanConfig;
+import org.owasp.astf.core.evidence.EvidenceLog;
 import org.owasp.astf.core.result.Finding;
 import org.owasp.astf.core.result.ScanResult;
 import org.owasp.astf.core.result.Severity;
@@ -32,6 +34,9 @@ import picocli.CommandLine.Option;
  *   -u, --url              Target API base URL (required)
  *   -c, --config           Path to configuration file (YAML/JSON/properties)
  *   -o, --output           Output file path
+ *   --evidence-log         Record every HTTP request and response to a JSON Lines file
+ *   --evidence-har         Record every HTTP request and response to a HAR file
+ *   --evidence-include-secrets  Do not redact secrets in the evidence files
  *   -f, --format           Output format: JSON (default), XML, HTML, SARIF
  *   -t, --threads          Number of concurrent threads (default: 10)
  *   --token                Bearer token for authentication
@@ -88,6 +93,22 @@ public class ASTFCli implements Callable<Integer> {
 
     @Option(names = {"-o", "--output"}, description = "Output file path for the scan report")
     private String outputFile;
+
+    @Option(names = {"--evidence-log"}, paramLabel = "<file>",
+            description = "Record every HTTP request the scan sends, and the response, to this file as " +
+                          "JSON Lines (one exchange per line, tagged with the check that sent it). " +
+                          "Secrets are redacted and bodies are cut at 64 KB.")
+    private String evidenceLogFile;
+
+    @Option(names = {"--evidence-har"}, paramLabel = "<file>",
+            description = "Record the same exchanges to this file as HAR 1.2, which OWASP ZAP and " +
+                          "browser developer tools can open. Complete when the scan ends.")
+    private String evidenceHarFile;
+
+    @Option(names = {"--evidence-include-secrets"}, description = "Write credentials, cookies and " +
+            "token-like values to the evidence files unredacted. The files are then as sensitive as " +
+            "the credentials; use only for debugging against test accounts.")
+    private boolean evidenceIncludeSecrets;
 
     @Option(names = {"-f", "--format"},
             description = "Output format: JSON (default), XML, HTML, SARIF")
@@ -187,11 +208,22 @@ public class ASTFCli implements Callable<Integer> {
             System.out.println("Threads: " + config.getThreads());
             System.out.println();
 
-            Scanner scanner = new Scanner(config);
-            ScanResult result = scanner.scan();
+            EvidenceLog evidenceLog;
+            try {
+                evidenceLog = EvidenceLog.open(config);
+            } catch (IOException e) {
+                throw new IllegalArgumentException("Cannot create the evidence file: " + e.getMessage(), e);
+            }
+            ScanResult result;
+            // Closed before the report is written, so the evidence files are complete even if that fails.
+            try (evidenceLog) {
+                Scanner scanner = new Scanner(config, evidenceLog);
+                result = scanner.scan();
+            }
 
             printResults(result);
             writeReport(result, config);
+            printEvidenceFiles(config, evidenceLog);
 
             // Exit code: 0 = no findings, 1 = findings found, 2 = error
             return result.getTotalFindingsCount() > 0 ? 1 : 0;
@@ -219,6 +251,9 @@ public class ASTFCli implements Callable<Integer> {
         // CLI options override file-based config
         if (targetUrl != null) config.setTargetUrl(targetUrl);
         if (outputFile != null) config.setOutputFile(outputFile);
+        if (evidenceLogFile != null && !evidenceLogFile.isBlank()) config.setEvidenceLogFile(evidenceLogFile.trim());
+        if (evidenceHarFile != null && !evidenceHarFile.isBlank()) config.setEvidenceHarFile(evidenceHarFile.trim());
+        if (evidenceIncludeSecrets) config.setEvidenceIncludeSecrets(true);
         if (threads != null) config.setThreads(threads);
         if (timeoutMinutes != null) config.setTimeoutMinutes(timeoutMinutes);
         if (verbose) config.setVerbose(true);
@@ -312,6 +347,24 @@ public class ASTFCli implements Callable<Integer> {
             throw new IllegalArgumentException(
                     "Target URL must start with http:// or https://");
         }
+        // Each output file is written separately; two of them on one path would overwrite each other.
+        String evidenceLog = config.getEvidenceLogFile();
+        String evidenceHar = config.getEvidenceHarFile();
+        String report = config.getOutputFile();
+        if (samePath(evidenceLog, evidenceHar) || samePath(evidenceLog, report) || samePath(evidenceHar, report)) {
+            throw new IllegalArgumentException(
+                    "The report, --evidence-log and --evidence-har files must be different files");
+        }
+        if (config.isEvidenceIncludeSecrets() && !EvidenceLog.isRequested(config)) {
+            System.err.println("Warning: --evidence-include-secrets has no effect without --evidence-log or --evidence-har");
+        }
+    }
+
+    private static boolean samePath(String a, String b) {
+        if (a == null || b == null || a.isBlank() || b.isBlank()) {
+            return false;
+        }
+        return Path.of(a).toAbsolutePath().normalize().equals(Path.of(b).toAbsolutePath().normalize());
     }
 
     private void parseProxyUrl(String proxyUrl, ScanConfig config) {
@@ -378,6 +431,21 @@ public class ASTFCli implements Callable<Integer> {
         } else {
             // Print to stdout if no output file specified
             System.out.println(reportContent);
+        }
+    }
+
+    private void printEvidenceFiles(ScanConfig config, EvidenceLog evidenceLog) {
+        if (evidenceLog == null) {
+            return;
+        }
+        String redaction = config.isEvidenceIncludeSecrets() ? "secrets NOT redacted" : "secrets redacted";
+        if (config.getEvidenceLogFile() != null) {
+            System.out.printf("Evidence log written to: %s (%d exchanges, %s)%n",
+                    config.getEvidenceLogFile(), evidenceLog.getRecordedCount(), redaction);
+        }
+        if (config.getEvidenceHarFile() != null) {
+            System.out.printf("Evidence HAR written to: %s (%d exchanges, %s)%n",
+                    config.getEvidenceHarFile(), evidenceLog.getRecordedCount(), redaction);
         }
     }
 

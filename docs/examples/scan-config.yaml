@@ -41,6 +41,13 @@ headers:
   Accept: "application/json"
   # X-Custom-Header: "value"
 
+# Evidence files recording every HTTP request and response of the scan, tagged
+# with the check that sent it: JSON Lines and/or HAR 1.2 (for OWASP ZAP and browser
+# developer tools). Secrets are redacted unless evidenceIncludeSecrets is true.
+# evidenceLog: "astf-evidence.jsonl"
+# evidenceHar: "astf-evidence.har"
+# evidenceIncludeSecrets: false
+
 # Redirects. Followed by default; set to false to report the 3xx response itself.
 followRedirects: true
 

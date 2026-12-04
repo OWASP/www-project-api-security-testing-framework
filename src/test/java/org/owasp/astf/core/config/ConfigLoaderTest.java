@@ -697,4 +697,32 @@ class ConfigLoaderTest {
         assertTrue(config.isFollowRedirects());
         assertTrue(config.getScopeHosts().isEmpty());
     }
+
+    @Test
+    @DisplayName("Evidence settings are off by default and read from YAML and properties")
+    void testEvidenceSettings(@TempDir Path tempDir) throws IOException {
+        ScanConfig defaults = new ScanConfig();
+        assertNull(defaults.getEvidenceLogFile());
+        assertNull(defaults.getEvidenceHarFile());
+        assertFalse(defaults.isEvidenceIncludeSecrets(), "secrets must be redacted unless asked otherwise");
+
+        Path yamlFile = tempDir.resolve("config.yaml");
+        Files.writeString(yamlFile, """
+                targetUrl: https://api.example.com
+                evidenceLog: " scan.jsonl "
+                evidenceHar: scan.har
+                evidenceIncludeSecrets: true
+                """);
+        ScanConfig yaml = loader.loadFromFile(yamlFile.toString());
+        assertEquals("scan.jsonl", yaml.getEvidenceLogFile());
+        assertEquals("scan.har", yaml.getEvidenceHarFile());
+        assertTrue(yaml.isEvidenceIncludeSecrets());
+
+        Path propsFile = tempDir.resolve("config.properties");
+        Files.writeString(propsFile, "targetUrl=https://api.example.com\nevidenceLog=scan.jsonl\nevidenceHar=\n");
+        ScanConfig props = loader.loadFromFile(propsFile.toString());
+        assertEquals("scan.jsonl", props.getEvidenceLogFile());
+        assertNull(props.getEvidenceHarFile(), "a blank value means no file");
+        assertFalse(props.isEvidenceIncludeSecrets());
+    }
 }
