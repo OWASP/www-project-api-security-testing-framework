@@ -3,9 +3,11 @@ package org.owasp.astf.core.config;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 import org.owasp.astf.core.EndpointInfo;
+import org.owasp.astf.core.result.Severity;
 
 /**
  * Configuration for an API security scan.
@@ -74,6 +76,8 @@ public class ScanConfig {
     private OutputFormat outputFormat = OutputFormat.JSON;
     private String outputFile;
     private boolean verbose = false;
+    // Lowest severity that makes the CLI exit 1. INFO, the default, means any finding does.
+    private Severity failOnSeverity = Severity.INFO;
     private int maxFindings = 0;
     private List<String> excludeSeverities;
 
@@ -690,6 +694,45 @@ public class ScanConfig {
      */
     public void setVerbose(boolean verbose) {
         this.verbose = verbose;
+    }
+
+    /**
+     * Gets the lowest finding severity that makes the scan exit with code 1.
+     *
+     * @return The threshold; {@link Severity#INFO} (the default) means any finding
+     */
+    public Severity getFailOnSeverity() {
+        return failOnSeverity;
+    }
+
+    /**
+     * Sets the lowest finding severity that makes the scan exit with code 1. Findings below it
+     * are still reported but do not fail the scan.
+     *
+     * @param failOnSeverity The threshold; null restores the default, {@link Severity#INFO}
+     */
+    public void setFailOnSeverity(Severity failOnSeverity) {
+        this.failOnSeverity = failOnSeverity != null ? failOnSeverity : Severity.INFO;
+    }
+
+    /**
+     * Parses a {@code --fail-on} / {@code failOn} value, ignoring case and surrounding spaces.
+     *
+     * @param value CRITICAL, HIGH, MEDIUM, LOW or INFO
+     * @return The matching severity
+     * @throws IllegalArgumentException If the value is not a severity name
+     */
+    public static Severity parseFailOnSeverity(String value) {
+        if (value != null) {
+            String name = value.trim().toUpperCase(Locale.ROOT);
+            for (Severity severity : Severity.values()) {
+                if (severity.name().equals(name)) {
+                    return severity;
+                }
+            }
+        }
+        throw new IllegalArgumentException("Invalid fail-on severity: " + value +
+                ". Supported: CRITICAL, HIGH, MEDIUM, LOW, INFO");
     }
 
     /**
