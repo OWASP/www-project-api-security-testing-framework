@@ -36,6 +36,11 @@ outputFormat: "JSON"
 outputFile: "astf-results.json"
 verbose: false
 
+# Lowest finding severity that makes the scan exit 1: CRITICAL, HIGH, MEDIUM, LOW
+# or INFO. INFO (the default) fails on any finding; HIGH fails only on HIGH or
+# CRITICAL ones. Every finding is still written to the report.
+# failOn: "HIGH"
+
 # Extra request headers sent with every request.
 headers:
   Accept: "application/json"
