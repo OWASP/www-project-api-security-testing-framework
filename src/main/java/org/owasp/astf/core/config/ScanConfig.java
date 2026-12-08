@@ -40,6 +40,11 @@ public class ScanConfig {
     // cross-user DELETE) are replaced by read-only requests and listed in the report as held back.
     private boolean allowDestructive = false;
 
+    // A higher-privilege (administrator) identity, used only by the role-matrix function-level
+    // authorization check to compare what an admin can read against what a normal or anonymous
+    // caller can read. Never merged into the default request headers.
+    private String adminToken;
+
     // Proxy settings
     private String proxyHost;
     private int proxyPort;
@@ -352,6 +357,25 @@ public class ScanConfig {
     /** @param allowDestructive true to permit state-changing requests in authorization checks */
     public void setAllowDestructive(boolean allowDestructive) {
         this.allowDestructive = allowDestructive;
+    }
+
+    /**
+     * Gets the admin bearer token — a higher-privilege identity used only by the role-matrix
+     * function-level authorization check. The value is never logged.
+     *
+     * @return The admin bearer token, or {@code null} if not configured
+     */
+    public String getAdminToken() {
+        return adminToken;
+    }
+
+    /**
+     * Sets the admin bearer token.
+     *
+     * @param adminToken The admin bearer token
+     */
+    public void setAdminToken(String adminToken) {
+        this.adminToken = adminToken;
     }
 
     /** @return path to the PKCS12 keystore containing the scan's normal client certificate identity */
