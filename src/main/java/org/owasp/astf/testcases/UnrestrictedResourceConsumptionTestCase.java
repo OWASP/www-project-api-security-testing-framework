@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 
@@ -45,6 +46,12 @@ public class UnrestrictedResourceConsumptionTestCase implements TestCase {
     );
     private static final int SPOOFED_IP_REQUESTS = 5;
     private static final int SPOOFED_IP_SUCCESS_THRESHOLD = 4;
+
+    // A limiter keyed on the request path string counts /api/users/ and /api/USERS apart from
+    // /api/users, while most routers send all of them to the same handler. Two accepted variants
+    // are enough: the plain controls before and after show the window did not reset, so each
+    // accepted variant went to an uncounted bucket.
+    private static final int PATH_VARIANT_SUCCESS_THRESHOLD = 2;
 
     @Override
     public String getId() {
@@ -92,6 +99,7 @@ public class UnrestrictedResourceConsumptionTestCase implements TestCase {
         int successCount = 0;
         int rateLimitedCount = 0;
         String fullUrl = endpoint.getFullUrl();
+        String acceptedBody = null;
 
         for (int i = 0; i < RATE_LIMIT_TEST_REQUESTS; i++) {
             try {
@@ -102,6 +110,9 @@ public class UnrestrictedResourceConsumptionTestCase implements TestCase {
                         break; // Rate limiting is working
                     } else if (response.isSuccess()) {
                         successCount++;
+                        if (acceptedBody == null) {
+                            acceptedBody = response.getBody();
+                        }
                     }
                 }
             } catch (Exception e) {
@@ -134,6 +145,10 @@ public class UnrestrictedResourceConsumptionTestCase implements TestCase {
             Finding bypass = testRateLimitBypassViaClientIpHeaders(endpoint, fullUrl, httpClient);
             if (bypass != null) {
                 findings.add(bypass);
+            }
+            Finding pathBypass = testRateLimitBypassViaPathVariants(endpoint, fullUrl, acceptedBody, httpClient);
+            if (pathBypass != null) {
+                findings.add(pathBypass);
             }
         }
 
@@ -198,6 +213,111 @@ public class UnrestrictedResourceConsumptionTestCase implements TestCase {
             logger.debug("Error testing rate-limit bypass on {}: {}", endpoint, e.getMessage());
             return null;
         }
+    }
+
+    /**
+     * Runs after the burst was rate limited, like the client-IP check. A limiter keyed on the raw
+     * path string can be sidestepped with a spelling of the path that the router still maps to the
+     * same handler. Sends a plain control (must still be limited), one request for each variant from
+     * {@link #pathVariants(String)}, then a second plain control. A variant counts as accepted when
+     * it succeeds, is not limited and, if a real response was seen during the burst, its body is the
+     * same kind (JSON or not) as that response, so an HTML fallback page for an unknown path does
+     * not count. Reported only if both controls are still limited and at least
+     * {@link #PATH_VARIANT_SUCCESS_THRESHOLD} variants were accepted.
+     *
+     * @param acceptedBody body of a successful response from the burst, or null if none was seen
+     * @return a finding when the limit is bypassed, or null
+     */
+    Finding testRateLimitBypassViaPathVariants(EndpointInfo endpoint, String fullUrl, String acceptedBody,
+                                               HttpClient httpClient) {
+        List<String> variants = pathVariants(fullUrl);
+        if (variants.isEmpty()) {
+            return null;
+        }
+        try {
+            if (!isLimited(httpClient.getWithStatus(fullUrl, Map.of()))) {
+                return null;
+            }
+            List<String> accepted = new ArrayList<>();
+            HttpResponse lastAccepted = null;
+            for (String variant : variants) {
+                HttpResponse response = httpClient.getWithStatus(variant, Map.of());
+                if (response != null && response.isSuccess() && !isLimited(response)
+                        && (acceptedBody == null
+                            || looksLikeJsonData(response.getBody()) == looksLikeJsonData(acceptedBody))) {
+                    accepted.add(variant);
+                    lastAccepted = response;
+                }
+            }
+            if (accepted.size() < PATH_VARIANT_SUCCESS_THRESHOLD
+                    || !isLimited(httpClient.getWithStatus(fullUrl, Map.of()))) {
+                return null;
+            }
+            Finding finding = new Finding(
+                    UUID.randomUUID().toString(),
+                    "Rate Limiting Bypassed With Path Variants",
+                    String.format("The endpoint rate limited a burst of requests and stayed limited for the " +
+                            "original URL, but accepted %d of %d requests for other spellings of the same path " +
+                            "(trailing slash, letter case, doubled slash, extra query parameter or path " +
+                            "parameter). The limiter counts requests per path string, so a client can move to " +
+                            "a new spelling whenever it is limited.",
+                            accepted.size(), variants.size()),
+                    Severity.MEDIUM,
+                    getId(),
+                    endpoint.getMethod() + " " + endpoint.getPath(),
+                    "Key rate limits on the route or handler the request resolves to, after the path has " +
+                    "been normalised, and on the caller's identity, not on the raw request path. Reject or " +
+                    "redirect non-canonical spellings of the path before the limiter runs."
+            );
+            finding.setRequestDetails("GET " + String.join("\nGET ", variants));
+            finding.setEvidence("Plain requests to " + fullUrl + " before and after: rate limited\n" +
+                    "Accepted variants (" + accepted.size() + "/" + variants.size() + "):\n  " +
+                    String.join("\n  ", accepted) + "\nLast accepted: HTTP " + lastAccepted.getStatusCode());
+            return finding;
+        } catch (Exception e) {
+            logger.debug("Error testing path-variant rate-limit bypass on {}: {}", endpoint, e.getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * Spellings of the URL's path that most routers treat as the same route: trailing slash added
+     * (or removed), last segment upper-cased, a doubled slash before the last segment, an extra query
+     * parameter, and a {@code ;} path parameter. Only the last path segment and what follows it are
+     * changed, so a base path in the target URL is kept as is. Variants identical to the original
+     * are left out.
+     *
+     * @return the variant URLs, or an empty list if the URL has no path segment to change
+     */
+    static List<String> pathVariants(String fullUrl) {
+        int queryStart = fullUrl.indexOf('?');
+        String url = queryStart >= 0 ? fullUrl.substring(0, queryStart) : fullUrl;
+        String query = queryStart >= 0 ? fullUrl.substring(queryStart + 1) : "";
+
+        int scheme = url.indexOf("://");
+        int pathStart = scheme >= 0 ? url.indexOf('/', scheme + 3) : url.indexOf('/');
+        if (pathStart < 0) {
+            return List.of();
+        }
+        String trimmed = url.endsWith("/") ? url.substring(0, url.length() - 1) : url;
+        int lastSlash = trimmed.lastIndexOf('/');
+        if (lastSlash < pathStart || lastSlash == trimmed.length() - 1) {
+            return List.of(); // no path segment, e.g. the bare host or "/"
+        }
+        String prefix = trimmed.substring(0, lastSlash);
+        String segment = trimmed.substring(lastSlash + 1);
+        String suffix = query.isEmpty() ? "" : "?" + query;
+
+        List<String> variants = new ArrayList<>();
+        variants.add((url.endsWith("/") ? trimmed : url + "/") + suffix);
+        String upper = segment.toUpperCase(Locale.ROOT);
+        if (!upper.equals(segment)) {
+            variants.add(prefix + "/" + upper + (url.endsWith("/") ? "/" : "") + suffix);
+        }
+        variants.add(prefix + "//" + segment + (url.endsWith("/") ? "/" : "") + suffix);
+        variants.add(url + (query.isEmpty() ? "?" : "?" + query + "&") + "astf_v=1");
+        variants.add(url + ";astf" + suffix);
+        return variants;
     }
 
     private boolean isLimited(HttpResponse response) {
