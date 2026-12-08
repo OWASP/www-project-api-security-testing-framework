@@ -145,12 +145,7 @@ javax.net.ssl.SSLHandshakeException: PKIX path building failed
 ```
 
 **Cause:** The target uses a self-signed or corporate CA certificate.  
-**Fix:** Import the certificate into the Java trust store, or disable TLS validation in the config file (testing only):
-
-```yaml
-execution:
-  validateTls: false
-```
+**Fix:** Import the certificate into the Java trust store.
 
 ---
 
