@@ -696,7 +696,9 @@ class ConfigLoaderTest {
 
         assertTrue(config.isFollowRedirects());
         assertTrue(config.getScopeHosts().isEmpty());
+    }
 
+    @Test
     @DisplayName("Should read adminToken from YAML configuration")
     void testLoadYamlAdminToken(@TempDir Path tempDir) throws IOException {
         Path yamlFile = tempDir.resolve("config.yaml");
