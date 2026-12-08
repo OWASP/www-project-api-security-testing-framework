@@ -84,6 +84,20 @@ Error: Process completed with exit code 2.
 
 ---
 
+### `Configuration error: Unknown key in config file`
+
+```
+Configuration error: Unknown keys in config file scan.yaml. ASTF does not read them, so they would have no effect:
+  target
+  outputformat (did you mean outputFormat?)
+Key names are case-sensitive. docs/examples/scan-config.yaml in the ASTF repository shows every supported key.
+```
+
+**Cause:** The config file has a key that ASTF does not read: a typo, a different case (`targetURL` instead of `targetUrl`), a nested section such as `target:` or `output:`, or a credential such as `bearerToken`. Earlier versions ignored such keys without a word, so the scan ran without that setting.  
+**Fix:** Rename the key as suggested, or remove it. Top-level keys are flat (`targetUrl`, `outputFormat`, `outputFile`); only `proxy`, `basicAuth`, `headers` and `endpoints` take nested keys. Pass tokens, API keys and client certificates on the command line (`--token`, `--secondary-token`, `--api-key`, `--client-cert`). [`docs/examples/scan-config.yaml`](examples/scan-config.yaml) shows every supported key.
+
+---
+
 ### No endpoints discovered
 
 ```
@@ -131,12 +145,7 @@ javax.net.ssl.SSLHandshakeException: PKIX path building failed
 ```
 
 **Cause:** The target uses a self-signed or corporate CA certificate.  
-**Fix:** Import the certificate into the Java trust store, or disable TLS validation in the config file (testing only):
-
-```yaml
-execution:
-  validateTls: false
-```
+**Fix:** Import the certificate into the Java trust store.
 
 ---
 

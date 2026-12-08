@@ -103,6 +103,18 @@ outputFile: "results.html"
 verbose: true
 ```
 
+A key that ASTF does not read is an error, not silently ignored. The scan stops with exit code `2` before sending anything and lists every such key, with the key that was probably meant:
+
+```
+Configuration error: Unknown keys in config file scan.yaml. ASTF does not read them, so they would have no effect:
+  outputformat (did you mean outputFormat?)
+  bearerToken
+Pass the bearer token, secondary token, API key and client certificate on the command line (--token, --secondary-token, --api-key, --client-cert), or send a token as a header under headers. HTTP Basic credentials go under basicAuth.
+Key names are case-sensitive. docs/examples/scan-config.yaml in the ASTF repository shows every supported key.
+```
+
+Keys inside `proxy`, `basicAuth` and each `endpoints` entry are checked too. Header names under `headers` and the contents of an endpoint's `requestBody` are free-form.
+
 Bearer tokens, API keys and client certificates are **not** read from the config file. Pass them on the command line, preferably from environment variables so they stay out of shell history (HTTP Basic and proxy credentials can also go in the file under `basicAuth` and `proxy`, but flags are preferred):
 
 ```bash
