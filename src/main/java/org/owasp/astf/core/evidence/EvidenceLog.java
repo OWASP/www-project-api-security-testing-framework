@@ -84,8 +84,9 @@ public final class EvidenceLog implements AutoCloseable {
         Exchange entry;
         try {
             entry = redactor != null ? redactor.redact(exchange) : exchange;
-        } catch (RuntimeException e) {
-            logger.warn("Could not prepare an exchange for the evidence log: {}", e.getMessage());
+        } catch (Throwable e) {
+            // Even an Error: this runs inside the HTTP call that is being recorded.
+            logger.warn("Could not prepare an exchange for the evidence log: {}", e.toString());
             return;
         }
         synchronized (lock) {

@@ -9,6 +9,8 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 import org.owasp.astf.core.evidence.EvidenceLog;
 import org.owasp.astf.core.evidence.Exchange;
 
@@ -42,6 +44,7 @@ import okio.GzipSource;
  * </p>
  */
 final class EvidenceRecorder {
+    private static final Logger logger = LogManager.getLogger(EvidenceRecorder.class);
 
     private final EvidenceLog log;
     private final AtomicLong callCounter = new AtomicLong();
@@ -75,7 +78,7 @@ final class EvidenceRecorder {
         } catch (IOException | RuntimeException e) {
             if (e != state.recordedFailure) {
                 Request request = chain.request();
-                log.record(exchange(state, started, start, request, headers(request.headers()),
+                record(exchange(state, started, start, request, headers(request.headers()),
                         captureRequestBody(request), null, describe(e)));
             }
             throw e;
@@ -101,7 +104,7 @@ final class EvidenceRecorder {
             response = chain.proceed(request);
         } catch (IOException | RuntimeException e) {
             state.recordedFailure = e;
-            log.record(exchange(state, started, start, request, requestHeaders, requestBody, null, describe(e)));
+            record(exchange(state, started, start, request, requestHeaders, requestBody, null, describe(e)));
             throw e;
         }
 
@@ -110,7 +113,7 @@ final class EvidenceRecorder {
             responseBody = captureResponseBody(response);
         } catch (IOException e) {
             state.recordedFailure = e;
-            log.record(exchange(state, started, start, request, requestHeaders, requestBody,
+            record(exchange(state, started, start, request, requestHeaders, requestBody,
                     toResponse(response, null), describe(e)));
             response.close();
             throw e;
@@ -118,9 +121,21 @@ final class EvidenceRecorder {
             // A problem in the evidence capture itself must never change what the caller gets.
             responseBody = null;
         }
-        log.record(exchange(state, started, start, request, requestHeaders, requestBody,
+        record(exchange(state, started, start, request, requestHeaders, requestBody,
                 toResponse(response, responseBody), null));
         return response;
+    }
+
+    /**
+     * Hands an exchange to the log. Never throws, not even an Error: a fault in the evidence code
+     * must not fail the call, or replace the error the caller is about to get.
+     */
+    private void record(Exchange exchange) {
+        try {
+            log.record(exchange);
+        } catch (Throwable e) {
+            logger.warn("Could not record an exchange in the evidence log: {}", describe(e));
+        }
     }
 
     private static Exchange exchange(CallState state, Instant started, long startNanos, Request request,

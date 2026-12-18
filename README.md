@@ -163,8 +163,8 @@ Usage: astf [-hvV] [--no-discovery] [--api-key=<apiKey>]
 | `--config` | `-c` | Path to YAML/JSON config file | — |
 | `--format` | `-f` | Output: `JSON`, `HTML`, `SARIF`, `XML` | `JSON` |
 | `--output` | `-o` | Output file path | stdout |
-| `--evidence-log` | | Record every HTTP request and response of the scan to this file as JSON Lines, tagged with the check that sent it (see [Evidence log](#evidence-log-every-request-and-response)). Config key: `evidenceLog` | — |
-| `--evidence-har` | | Record the same exchanges as a HAR 1.2 file for OWASP ZAP or browser developer tools. Config key: `evidenceHar` | — |
+| `--evidence-log` | | Record every HTTP request and response of the scan to this file as JSON Lines, tagged with the check that sent it (see [Evidence log](#evidence-log-every-request-and-response)). A file already at the path is replaced. Config key: `evidenceLog` | — |
+| `--evidence-har` | | Record the same exchanges as a HAR 1.2 file for OWASP ZAP or browser developer tools. A file already at the path is replaced. Config key: `evidenceHar` | — |
 | `--evidence-include-secrets` | | Do not redact credentials, cookies and token-like values in the evidence files. Config key: `evidenceIncludeSecrets` | off |
 | `--token` | | Bearer token (`Authorization: Bearer …`) | — |
 | `--secondary-token` | | Bearer token for a **second, distinct** authenticated identity — enables cross-user BOLA testing (see [Testing Guidelines](docs/TESTING_GUIDELINES.md#authorization-testing-methodologies)) | — |
@@ -330,7 +330,7 @@ java -jar astf.jar -u https://api.example.com --token "$API_TOKEN" -f HTML -o re
 - Each exchange carries `check` (the test case id, or `discovery` / `path-resolution` for the scan phases before the checks) and `endpoint` (the endpoint under test, as in the finding). The HAR file has them as `_check` and `_endpoint`.
 - Bodies are cut at 64 KB, flagged with `"truncated": true` (a `comment` in HAR). gzip responses are recorded decoded; binary bodies are base64 with `"encoding": "base64"`.
 - Secrets are redacted by default: the `Authorization` value (its scheme is kept, for example `Bearer [REDACTED]`), `Proxy-Authorization`, cookie values in `Cookie` and `Set-Cookie`, the API-key header and the other custom headers you configured (except `Accept`, `Content-Type`, `User-Agent`, `Accept-Language` and `Accept-Encoding`), headers whose name contains `token`, `key`, `secret`, `password`, `session`, `signature`, `credential` or `auth` (but not `WWW-Authenticate`, which is kept because it explains a rejection), token-like query and form parameters, JSON string values under keys such as `password`, `newPassword`, `client_secret`, `access_token` or `api-key`, and the exact values of the token, secondary token, API key and Basic Auth password wherever they appear. Configured values shorter than 4 characters are only redacted in those places, not everywhere. `--evidence-include-secrets` turns redaction off; the files are then as sensitive as the credentials.
-- The files are readable by their owner only, like the reports. An existing file is replaced.
+- The files are readable by their owner only, like the reports. A file already at either path is deleted and created again when the scan starts, so check the paths: a mistyped one replaces whatever file was there.
 
 All exchanges behind one finding, with `jq`:
 

@@ -97,12 +97,14 @@ public class ASTFCli implements Callable<Integer> {
     @Option(names = {"--evidence-log"}, paramLabel = "<file>",
             description = "Record every HTTP request the scan sends, and the response, to this file as " +
                           "JSON Lines (one exchange per line, tagged with the check that sent it). " +
-                          "Secrets are redacted and bodies are cut at 64 KB.")
+                          "Secrets are redacted and bodies are cut at 64 KB. A file already at the path " +
+                          "is replaced.")
     private String evidenceLogFile;
 
     @Option(names = {"--evidence-har"}, paramLabel = "<file>",
             description = "Record the same exchanges to this file as HAR 1.2, which OWASP ZAP and " +
-                          "browser developer tools can open. Complete when the scan ends.")
+                          "browser developer tools can open. Complete when the scan ends. A file already " +
+                          "at the path is replaced.")
     private String evidenceHarFile;
 
     @Option(names = {"--evidence-include-secrets"}, description = "Write credentials, cookies and " +

@@ -35,6 +35,11 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 
 /**
  * Evidence recorded through the real HTTP client: every hop as it was sent on the wire, with the
@@ -232,6 +237,41 @@ class HttpClientEvidenceTest {
         assertTrue(body.get("truncated").asBoolean());
         assertEquals(EvidenceLog.MAX_BODY_BYTES, body.get("text").asText().length());
         assertEquals(100 * 1024, body.get("size").asLong());
+    }
+
+    @Test
+    @DisplayName("A JSON string value of 100,000 characters in the request and the response does not fail the call")
+    void longJsonStringValues() throws IOException {
+        String json = "{\"password\":\"hunter2\",\"avatar\":\"" + "A".repeat(100_000) + "\"}";
+        server.enqueue(new MockResponse().setBody(json).setHeader("Content-Type", "application/json"));
+
+        List<JsonNode> lines = record(config(), client -> assertEquals(json,
+                client.postWithStatus(server.url("/profile").toString(), Map.of(), "application/json", json).getBody()));
+
+        assertEquals(1, lines.size());
+        for (String body : List.of("/request/body", "/response/body")) {
+            assertTrue(lines.get(0).at(body + "/truncated").asBoolean(), body);
+            assertTrue(lines.get(0).at(body + "/text").asText()
+                    .startsWith("{\"password\":\"[REDACTED]\",\"avatar\":\"AAAA"), body);
+        }
+    }
+
+    @Test
+    @DisplayName("A fault in the evidence log, even an Error, never fails the call or replaces its error")
+    void evidenceFaultNeverFailsTheCall() throws IOException {
+        server.enqueue(new MockResponse().setBody("ok"));
+        MockWebServer closed = new MockWebServer();
+        closed.start();
+        String unreachable = closed.url("/down").toString();
+        closed.shutdown();
+        EvidenceLog log = mock(EvidenceLog.class);
+        doThrow(new StackOverflowError()).when(log).record(any());
+
+        HttpClient client = new HttpClient(config(), log);
+
+        assertEquals("ok", client.getWithStatus(server.url("/x").toString(), Map.of()).getBody());
+        assertThrows(IOException.class, () -> client.getWithStatus(unreachable, Map.of()));
+        verify(log, times(2)).record(any());
     }
 
     @Test

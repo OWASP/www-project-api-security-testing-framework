@@ -115,6 +115,20 @@ class EvidenceRedactorTest {
     }
 
     @Test
+    @DisplayName("Very long JSON string values, and values full of escapes, are redacted without a stack overflow")
+    void longJsonStringValues() {
+        String avatar = "A".repeat(100_000);
+        String secret = "s".repeat(100_000);
+        String quotes = "\\\"".repeat(30_000);
+        String body = "{\"avatar\":\"" + avatar + "\",\"client_secret\":\"" + secret + "\",\"quotes\":\"" + quotes
+                + "\",\"password\":\"hunter2\"}";
+        Exchange.Body redacted = new EvidenceRedactor(config()).redactBody(text(body, "application/json"));
+
+        assertEquals("{\"avatar\":\"" + avatar + "\",\"client_secret\":\"[REDACTED]\",\"quotes\":\"" + quotes
+                + "\",\"password\":\"[REDACTED]\"}", new String(redacted.bytes(), StandardCharsets.UTF_8));
+    }
+
+    @Test
     @DisplayName("Form bodies lose token-like parameters")
     void formBodies() {
         Exchange.Body redacted = new EvidenceRedactor(config()).redactBody(

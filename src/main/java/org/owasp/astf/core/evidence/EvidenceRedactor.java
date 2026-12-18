@@ -50,9 +50,12 @@ final class EvidenceRedactor {
             "sessionid", "jwt", "authorization", "credential", "credentials", "cookie");
 
     // A JSON member whose value is a string: "key" : "value". Keys longer than 200 characters are
-    // not names a credential would use.
+    // not names a credential would use. Java's regex engine recurses once per repetition of an
+    // alternation, which overflows the stack on a value of a few thousand characters, so the value
+    // is matched as runs of plain characters between escapes, with possessive quantifiers that run
+    // as loops. The key's alternation is bounded by {1,200}.
     private static final Pattern JSON_STRING_MEMBER = Pattern.compile(
-            "\"((?:[^\"\\\\]|\\\\.){1,200})\"(\\s*:\\s*)\"((?:[^\"\\\\]|\\\\.)*)\"");
+            "\"((?:[^\"\\\\]|\\\\.){1,200})\"(\\s*:\\s*)\"([^\"\\\\]*+(?:\\\\.[^\"\\\\]*+)*+)\"");
 
     private final Set<String> configuredHeaderNames;
     private final List<String> secrets;
