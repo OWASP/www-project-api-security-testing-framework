@@ -754,22 +754,26 @@ public class BrokenAuthenticationTestCase implements TestCase {
     }
 
     /**
-     * Returns the JWT with the last character of the signature segment flipped between
+     * Returns the JWT with the first character of the signature segment flipped between
      * {@code A} and {@code B} (both valid base64url), or {@code null} when {@code token} is not a
      * three-part JWT with a non-empty signature.
+     * <p>
+     * The first character is flipped rather than the last: in an unpadded base64url signature the
+     * last character can carry only padding bits that some decoders ignore, so a last-character
+     * flip can leave the decoded signature bytes unchanged and look like a verified token.
      */
     static String corruptJwtSignature(String token) {
         if (token == null) {
             return null;
         }
-        String[] parts = token.split("\\.", -1);
+        String[] parts = token.split("\.", -1);
         if (parts.length != 3 || parts[0].isEmpty() || parts[1].isEmpty() || parts[2].isEmpty()) {
             return null;
         }
         String sig = parts[2];
-        char last = sig.charAt(sig.length() - 1);
-        char flipped = (last == 'A') ? 'B' : 'A';
-        return parts[0] + "." + parts[1] + "." + sig.substring(0, sig.length() - 1) + flipped;
+        char first = sig.charAt(0);
+        char flipped = (first == 'A') ? 'B' : 'A';
+        return parts[0] + "." + parts[1] + "." + flipped + sig.substring(1);
     }
 
     private List<Finding> checkTokenInUrl(EndpointInfo endpoint) {

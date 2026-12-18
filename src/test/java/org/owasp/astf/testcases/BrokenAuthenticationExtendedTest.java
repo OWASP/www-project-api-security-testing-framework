@@ -367,7 +367,26 @@ class BrokenAuthenticationExtendedTest {
         String corrupted = BrokenAuthenticationTestCase.corruptJwtSignature(SAMPLE_JWT);
         assertNotNull(corrupted);
         assertNotEquals(SAMPLE_JWT, corrupted);
-        assertEquals(SAMPLE_JWT.substring(0, SAMPLE_JWT.length() - 1),
-                corrupted.substring(0, corrupted.length() - 1));
+        assertEquals(SAMPLE_JWT.substring(0, SAMPLE_JWT.lastIndexOf('.') + 1),
+                corrupted.substring(0, corrupted.lastIndexOf('.') + 1));
+        assertNotEquals(
+                SAMPLE_JWT.substring(SAMPLE_JWT.lastIndexOf('.') + 1),
+                corrupted.substring(corrupted.lastIndexOf('.') + 1));
+    }
+
+    @Test
+    @DisplayName("corruptJwtSignature changes the decoded signature bytes for typical JWT lengths")
+    void testCorruptJwtSignatureChangesDecodedBytes() {
+        for (int sigLen : new int[] {43, 86, 342}) {
+            String sig = "A".repeat(sigLen);
+            String token = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ0In0." + sig;
+            String corrupted = BrokenAuthenticationTestCase.corruptJwtSignature(token);
+            assertNotNull(corrupted, "sigLen=" + sigLen);
+            byte[] original = java.util.Base64.getUrlDecoder().decode(sig);
+            String corruptedSig = corrupted.substring(corrupted.lastIndexOf('.') + 1);
+            byte[] flipped = java.util.Base64.getUrlDecoder().decode(corruptedSig);
+            assertFalse(java.util.Arrays.equals(original, flipped),
+                    "decoded signature bytes must differ for length " + sigLen);
+        }
     }
 }
