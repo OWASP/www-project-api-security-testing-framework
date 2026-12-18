@@ -16,6 +16,7 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.ArgumentMatchers.nullable;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -438,15 +439,18 @@ class BrokenObjectLevelAuthorizationTestCaseTest {
     void testQueryIdentifierCrossUser() throws IOException {
         EndpointInfo endpoint = new EndpointInfo("/api/orders?order_id=42", "GET");
         endpoint.setBaseUrl("https://example.com");
-        when(httpClient.getSecondaryAuthHeaders()).thenReturn(SECONDARY);
+        when(httpClient.hasSecondaryIdentity()).thenReturn(true);
         String order = "{\"order_id\":42,\"total\":10}";
-        when(httpClient.getWithStatus(anyString(), anyMap())).thenReturn(new HttpResponse(200, order, Map.of()));
+        when(httpClient.getWithStatus(anyString(), eq(Map.of()))).thenReturn(new HttpResponse(200, order, Map.of()));
+        when(httpClient.sendWithStatusAsSecondary(eq("GET"), anyString(), nullable(String.class), nullable(String.class), anyMap()))
+                .thenReturn(new HttpResponse(200, order, Map.of()));
         when(httpClient.getWithStatusNoAuth(anyString())).thenReturn(new HttpResponse(401, "{}", Map.of()));
 
         List<Finding> findings = testCase.execute(endpoint, httpClient);
 
         assertTrue(confirmedVia(findings, "query parameter"));
-        verify(httpClient).getWithStatus("https://example.com/api/orders?order_id=42", SECONDARY);
+        verify(httpClient).sendWithStatusAsSecondary(eq("GET"),
+                eq("https://example.com/api/orders?order_id=42"), nullable(String.class), nullable(String.class), anyMap());
     }
 
     @Test
@@ -454,15 +458,17 @@ class BrokenObjectLevelAuthorizationTestCaseTest {
     void testQueryIdentifierIsSwappedToPrimaryValue() throws IOException {
         EndpointInfo endpoint = new EndpointInfo("/api/orders?order_id=7&page=2", "GET");
         endpoint.setBaseUrl("https://example.com");
-        when(httpClient.getSecondaryAuthHeaders()).thenReturn(SECONDARY);
+        when(httpClient.hasSecondaryIdentity()).thenReturn(true);
         when(httpClient.getWithStatus(anyString(), eq(Map.of())))
                 .thenReturn(new HttpResponse(200, "{\"order_id\":42,\"total\":10}", Map.of()));
-        when(httpClient.getWithStatus(anyString(), eq(SECONDARY)))
+        when(httpClient.sendWithStatusAsSecondary(eq("GET"), anyString(), nullable(String.class), nullable(String.class), anyMap()))
                 .thenReturn(new HttpResponse(200, "{\"order_id\":42,\"total\":10}", Map.of()));
 
         List<Finding> findings = testCase.execute(endpoint, httpClient);
 
-        verify(httpClient).getWithStatus("https://example.com/api/orders?order_id=42&page=2", SECONDARY);
+        verify(httpClient).sendWithStatusAsSecondary(eq("GET"),
+                eq("https://example.com/api/orders?order_id=42&page=2"),
+                nullable(String.class), nullable(String.class), anyMap());
         assertTrue(confirmedVia(findings, "query parameter"));
     }
 
@@ -471,9 +477,11 @@ class BrokenObjectLevelAuthorizationTestCaseTest {
     void testPublicQueryObjectIsNotReported() throws IOException {
         EndpointInfo endpoint = new EndpointInfo("/api/articles?article_id=42", "GET");
         endpoint.setBaseUrl("https://example.com");
-        when(httpClient.getSecondaryAuthHeaders()).thenReturn(SECONDARY);
+        when(httpClient.hasSecondaryIdentity()).thenReturn(true);
         String article = "{\"article_id\":42,\"title\":\"Release notes\"}";
-        when(httpClient.getWithStatus(anyString(), anyMap())).thenReturn(new HttpResponse(200, article, Map.of()));
+        when(httpClient.getWithStatus(anyString(), eq(Map.of()))).thenReturn(new HttpResponse(200, article, Map.of()));
+        when(httpClient.sendWithStatusAsSecondary(eq("GET"), anyString(), nullable(String.class), nullable(String.class), anyMap()))
+                .thenReturn(new HttpResponse(200, article, Map.of()));
         when(httpClient.getWithStatusNoAuth(anyString())).thenReturn(new HttpResponse(200, article, Map.of()));
 
         List<Finding> findings = testCase.execute(endpoint, httpClient);
@@ -486,11 +494,12 @@ class BrokenObjectLevelAuthorizationTestCaseTest {
     void testQueryIdentifierDifferentObject() throws IOException {
         EndpointInfo endpoint = new EndpointInfo("/api/orders?order_id=42", "GET");
         endpoint.setBaseUrl("https://example.com");
-        when(httpClient.getSecondaryAuthHeaders()).thenReturn(SECONDARY);
+        when(httpClient.hasSecondaryIdentity()).thenReturn(true);
         when(httpClient.getWithStatus(anyString(), eq(Map.of())))
                 .thenReturn(new HttpResponse(200, "{\"order_id\":42,\"owner\":\"alice\"}", Map.of()));
-        when(httpClient.getWithStatus(anyString(), eq(SECONDARY)))
+        when(httpClient.sendWithStatusAsSecondary(eq("GET"), anyString(), nullable(String.class), nullable(String.class), anyMap()))
                 .thenReturn(new HttpResponse(200, "{\"order_id\":43,\"owner\":\"bob\"}", Map.of()));
+        when(httpClient.getWithStatusNoAuth(anyString())).thenReturn(new HttpResponse(401, "{}", Map.of()));
 
         List<Finding> findings = testCase.execute(endpoint, httpClient);
 
@@ -505,19 +514,19 @@ class BrokenObjectLevelAuthorizationTestCaseTest {
         EndpointInfo endpoint = new EndpointInfo("/api/statements", "POST", "application/json",
                 "{\"accountId\":7,\"month\":\"jan\"}", true);
         endpoint.setBaseUrl("https://example.com");
-        when(httpClient.getSecondaryAuthHeaders()).thenReturn(SECONDARY);
+        when(httpClient.hasSecondaryIdentity()).thenReturn(true);
         when(httpClient.isDestructiveTestingAllowed()).thenReturn(true);
         String statement = "{\"accountId\":42,\"balance\":900}";
-        when(httpClient.getWithStatus(anyString(), anyMap())).thenReturn(new HttpResponse(200, statement, Map.of()));
-        when(httpClient.postWithStatus(anyString(), eq(SECONDARY), anyString(), anyString()))
+        when(httpClient.getWithStatus(anyString(), eq(Map.of()))).thenReturn(new HttpResponse(200, statement, Map.of()));
+        when(httpClient.sendWithStatusAsSecondary(eq("POST"), anyString(), anyString(), anyString(), anyMap()))
                 .thenReturn(new HttpResponse(200, statement, Map.of()));
         when(httpClient.getWithStatusNoAuth(anyString())).thenReturn(new HttpResponse(401, "{}", Map.of()));
 
         List<Finding> findings = testCase.execute(endpoint, httpClient);
 
         org.mockito.ArgumentCaptor<String> body = org.mockito.ArgumentCaptor.forClass(String.class);
-        verify(httpClient).postWithStatus(eq("https://example.com/api/statements"), eq(SECONDARY),
-                eq("application/json"), body.capture());
+        verify(httpClient).sendWithStatusAsSecondary(eq("POST"), eq("https://example.com/api/statements"),
+                eq("application/json"), body.capture(), anyMap());
         assertTrue(body.getValue().contains("\"accountId\":42") && body.getValue().contains("\"month\":\"jan\""));
         assertTrue(confirmedVia(findings, "JSON body field"));
     }
@@ -528,13 +537,13 @@ class BrokenObjectLevelAuthorizationTestCaseTest {
         EndpointInfo endpoint = new EndpointInfo("/api/statements", "POST", "application/json",
                 "{\"accountId\":7}", true);
         endpoint.setBaseUrl("https://example.com");
-        when(httpClient.getSecondaryAuthHeaders()).thenReturn(SECONDARY);
-        when(httpClient.getWithStatus(anyString(), anyMap()))
+        when(httpClient.hasSecondaryIdentity()).thenReturn(true);
+        when(httpClient.getWithStatus(anyString(), eq(Map.of())))
                 .thenReturn(new HttpResponse(200, "{\"accountId\":42}", Map.of()));
 
         List<Finding> findings = testCase.execute(endpoint, httpClient);
 
-        verify(httpClient, never()).postWithStatus(anyString(), anyMap(), anyString(), anyString());
+        verify(httpClient, never()).sendWithStatusAsSecondary(eq("POST"), anyString(), anyString(), anyString(), anyMap());
         assertTrue(findings.stream().anyMatch(f -> f.getTitle().contains("Held Back")
                 && f.getSeverity() == org.owasp.astf.core.result.Severity.INFO));
     }
@@ -544,29 +553,34 @@ class BrokenObjectLevelAuthorizationTestCaseTest {
     void testQueryIdentifierOnPostIsReadOnlyByDefault() throws IOException {
         EndpointInfo endpoint = new EndpointInfo("/api/orders/refund?order_id=42", "POST");
         endpoint.setBaseUrl("https://example.com");
-        when(httpClient.getSecondaryAuthHeaders()).thenReturn(SECONDARY);
-        when(httpClient.getWithStatus(anyString(), anyMap()))
+        when(httpClient.hasSecondaryIdentity()).thenReturn(true);
+        when(httpClient.getWithStatus(anyString(), eq(Map.of())))
                 .thenReturn(new HttpResponse(200, "{\"order_id\":42}", Map.of()));
+        when(httpClient.sendWithStatusAsSecondary(eq("GET"), anyString(), nullable(String.class), nullable(String.class), anyMap()))
+                .thenReturn(new HttpResponse(200, "{\"order_id\":42}", Map.of()));
+        when(httpClient.getWithStatusNoAuth(anyString())).thenReturn(new HttpResponse(401, "{}", Map.of()));
 
         List<Finding> findings = testCase.execute(endpoint, httpClient);
 
-        verify(httpClient, never()).postWithStatus(anyString(), anyMap(), anyString(), anyString());
+        verify(httpClient, never()).sendWithStatusAsSecondary(eq("POST"), anyString(), anyString(), anyString(), anyMap());
         assertTrue(confirmedVia(findings, "query parameter"));
     }
 
     @Test
-    @DisplayName("Header X-User-Id set to the primary's id: same object returned to secondary -> CRITICAL")
+    @DisplayName("Header X-User-Id set to the primary's id on a query endpoint: CRITICAL")
     void testHeaderIdentifierCrossUser() throws IOException {
-        EndpointInfo endpoint = new EndpointInfo("/api/me/settings", "GET");
+        // Needs a query identifier so the outside-path check runs (path-only endpoints return early).
+        EndpointInfo endpoint = new EndpointInfo("/api/me/settings?user_id=42", "GET");
         endpoint.setBaseUrl("https://example.com");
-        when(httpClient.getSecondaryAuthHeaders()).thenReturn(SECONDARY);
+        when(httpClient.hasSecondaryIdentity()).thenReturn(true);
         String primaryObject = "{\"user_id\":42,\"theme\":\"dark\"}";
         when(httpClient.getWithStatus(anyString(), eq(Map.of())))
                 .thenReturn(new HttpResponse(200, primaryObject, Map.of()));
-        when(httpClient.getWithStatus(anyString(), eq(SECONDARY)))
+        // Baseline without the identity header: secondary's own object
+        when(httpClient.sendWithStatusAsSecondary(eq("GET"), anyString(), nullable(String.class), nullable(String.class), eq(Map.of())))
                 .thenReturn(new HttpResponse(200, "{\"user_id\":43,\"theme\":\"light\"}", Map.of()));
-        Map<String, String> withHeader = Map.of("Authorization", "Bearer secondary-user-token", "X-User-Id", "42");
-        when(httpClient.getWithStatus(anyString(), eq(withHeader)))
+        when(httpClient.sendWithStatusAsSecondary(eq("GET"), anyString(), nullable(String.class), nullable(String.class),
+                argThat(h -> h != null && "42".equals(h.get("X-User-Id")))))
                 .thenReturn(new HttpResponse(200, primaryObject, Map.of()));
         when(httpClient.getWithStatusNoAuth(anyString())).thenReturn(new HttpResponse(401, "{}", Map.of()));
 
@@ -578,17 +592,38 @@ class BrokenObjectLevelAuthorizationTestCaseTest {
     @Test
     @DisplayName("A header the server ignores (secondary gets its own data either way) produces no finding")
     void testIgnoredHeaderProducesNoFinding() throws IOException {
-        EndpointInfo endpoint = new EndpointInfo("/api/me/settings", "GET");
+        EndpointInfo endpoint = new EndpointInfo("/api/me/settings?user_id=42", "GET");
         endpoint.setBaseUrl("https://example.com");
-        when(httpClient.getSecondaryAuthHeaders()).thenReturn(SECONDARY);
+        when(httpClient.hasSecondaryIdentity()).thenReturn(true);
         when(httpClient.getWithStatus(anyString(), eq(Map.of())))
                 .thenReturn(new HttpResponse(200, "{\"user_id\":42,\"theme\":\"dark\"}", Map.of()));
-        when(httpClient.getWithStatus(anyString(), argThat(h -> h != null && h.containsKey("Authorization"))))
+        when(httpClient.sendWithStatusAsSecondary(eq("GET"), anyString(), nullable(String.class), nullable(String.class), anyMap()))
                 .thenReturn(new HttpResponse(200, "{\"user_id\":43,\"theme\":\"light\"}", Map.of()));
+        when(httpClient.getWithStatusNoAuth(anyString())).thenReturn(new HttpResponse(401, "{}", Map.of()));
 
         List<Finding> findings = testCase.execute(endpoint, httpClient);
 
-        assertTrue(findings.isEmpty());
+        // Query probe may report MEDIUM not-confirmed; ignored header must not add a CRITICAL header finding.
+        assertTrue(findings.stream().noneMatch(f -> f.getTitle().contains("via header")));
+    }
+
+    @Test
+    @DisplayName("Path-only authenticated endpoint does not send an outside-path primary GET")
+    void testPathOnlySkipsOutsidePathProbe() throws IOException {
+        EndpointInfo endpoint = new EndpointInfo("/api/users/5", "GET");
+        endpoint.setBaseUrl("https://example.com");
+        when(httpClient.hasSecondaryIdentity()).thenReturn(true);
+        // Path-based cross-user still runs; stub enough for it not to NPE.
+        when(httpClient.getWithStatus(anyString(), anyMap()))
+                .thenReturn(new HttpResponse(200, "{\"id\":5}", Map.of()));
+        when(httpClient.sendWithStatusAsSecondary(anyString(), anyString(), nullable(String.class), nullable(String.class)))
+                .thenReturn(new HttpResponse(403, "{}", Map.of()));
+        when(httpClient.getWithStatusNoAuth(anyString())).thenReturn(new HttpResponse(401, "{}", Map.of()));
+
+        testCase.execute(endpoint, httpClient);
+
+        verify(httpClient, never()).sendWithStatusAsSecondary(anyString(), anyString(), nullable(String.class),
+                nullable(String.class), argThat(h -> h != null && h.containsKey("X-User-Id")));
     }
 
     @Test

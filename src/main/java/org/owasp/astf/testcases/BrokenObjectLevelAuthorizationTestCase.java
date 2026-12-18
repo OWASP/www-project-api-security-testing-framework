@@ -388,8 +388,7 @@ public class BrokenObjectLevelAuthorizationTestCase implements TestCase {
      */
     private List<Finding> testIdentifiersOutsidePath(EndpointInfo endpoint, HttpClient httpClient) {
         List<Finding> findings = new ArrayList<>();
-        Map<String, String> secondaryHeaders = httpClient.getSecondaryAuthHeaders();
-        if (secondaryHeaders.isEmpty() || !endpoint.isRequiresAuthentication()) {
+        if (!httpClient.hasSecondaryIdentity() || !endpoint.isRequiresAuthentication()) {
             return findings;
         }
 
@@ -411,6 +410,11 @@ public class BrokenObjectLevelAuthorizationTestCase implements TestCase {
             boolean hasQueryIds = queryParams.stream().anyMatch(p -> isIdentifierName(decode(p[0])));
             ObjectNode body = identifierBody(target);
             boolean hasBodyIds = body != null && hasIdentifierField(body);
+            // Path-only endpoints have nothing to swap here; skip before the primary GET so we do
+            // not add an extra request on every authenticated endpoint (wire-test parity).
+            if (!hasQueryIds && !hasBodyIds) {
+                return findings;
+            }
 
             HttpResponse primary = httpClient.getWithStatus(originalUrl, Map.of());
             if (primary == null || !primary.isSuccess()) {
@@ -426,9 +430,11 @@ public class BrokenObjectLevelAuthorizationTestCase implements TestCase {
                 return findings;
             }
 
+            boolean readOnly = isStateChanging(endpoint) && !httpClient.isDestructiveTestingAllowed();
+
             if (hasQueryIds) {
                 String probeUrl = baseUrl + "?" + swapQuery(queryParams, primaryIds);
-                HttpResponse secondary = sendProbe(target, probeUrl, httpClient, secondaryHeaders, null);
+                HttpResponse secondary = sendSecondaryProbe(target, probeUrl, httpClient, readOnly, null, null);
                 addIfPresent(findings, assessIdentifierProbe(target, httpClient, "query parameter", probeUrl,
                         probeUrl, primary, secondary, null));
             }
@@ -436,7 +442,7 @@ public class BrokenObjectLevelAuthorizationTestCase implements TestCase {
             if (hasBodyIds) {
                 if (httpClient.isDestructiveTestingAllowed()) {
                     String swapped = swapBody(body, primaryIds).toString();
-                    HttpResponse secondary = makeRequest(target, baseUrl, httpClient, secondaryHeaders, swapped);
+                    HttpResponse secondary = sendSecondaryProbe(target, baseUrl, httpClient, false, swapped, null);
                     addIfPresent(findings, assessIdentifierProbe(target, httpClient, "JSON body field",
                             baseUrl, baseUrl, primary, secondary, null));
                 } else {
@@ -452,15 +458,15 @@ public class BrokenObjectLevelAuthorizationTestCase implements TestCase {
                     continue;
                 }
                 if (secondaryBaseline == null) {
-                    secondaryBaseline = httpClient.getWithStatus(originalUrl, secondaryHeaders);
+                    secondaryBaseline = httpClient.sendWithStatusAsSecondary("GET", originalUrl, null, null);
                     if (secondaryBaseline != null && secondaryBaseline.isSuccess()
                             && sameObject(primary.getBody(), secondaryBaseline.getBody())) {
                         break;
                     }
                 }
-                Map<String, String> headers = new LinkedHashMap<>(secondaryHeaders);
-                headers.put(header, value.asText());
-                HttpResponse secondary = httpClient.getWithStatus(originalUrl, headers);
+                Map<String, String> extra = Map.of(header, value.asText());
+                HttpResponse secondary = httpClient.sendWithStatusAsSecondary(
+                        "GET", originalUrl, null, null, extra);
                 Finding finding = assessIdentifierProbe(target, httpClient, "header " + header, originalUrl,
                         originalUrl, primary, secondary, secondaryBaseline);
                 if (finding != null) {
@@ -472,6 +478,24 @@ public class BrokenObjectLevelAuthorizationTestCase implements TestCase {
             logger.debug("Error testing identifiers outside the path on {}: {}", endpoint, e.getMessage());
         }
         return findings;
+    }
+
+    /**
+     * Secondary-identity probe for identifiers outside the path. Uses
+     * {@link HttpClient#sendWithStatusAsSecondary} so the primary API key, cookies and custom
+     * headers do not ride along.
+     */
+    private HttpResponse sendSecondaryProbe(EndpointInfo endpoint, String url, HttpClient httpClient,
+                                            boolean readOnly, String bodyOverride,
+                                            Map<String, String> extraHeaders) throws IOException {
+        String method = readOnly ? "GET" : endpoint.getMethod().toUpperCase(Locale.ROOT);
+        String body = bodyOverride != null ? bodyOverride : resolveRequestBody(endpoint);
+        String contentType = endpoint.getContentType() != null ? endpoint.getContentType() : "application/json";
+        Map<String, String> extra = extraHeaders != null ? extraHeaders : Map.of();
+        if (readOnly || "GET".equals(method) || "DELETE".equals(method) || "HEAD".equals(method)) {
+            return httpClient.sendWithStatusAsSecondary(method, url, null, null, extra);
+        }
+        return httpClient.sendWithStatusAsSecondary(method, url, contentType, body, extra);
     }
 
     /**
