@@ -733,6 +733,26 @@ class ConfigLoaderTest {
     }
 
     @Test
+    @DisplayName("Should read adminToken from YAML configuration")
+    void testLoadYamlAdminToken(@TempDir Path tempDir) throws IOException {
+        Path yamlFile = tempDir.resolve("config.yaml");
+        Files.writeString(yamlFile, "targetUrl: https://api.example.com\nadminToken: admin-abc\n");
+
+        ScanConfig config = loader.loadFromFile(yamlFile.toString());
+
+        assertEquals("admin-abc", config.getAdminToken());
+    }
+
+    @Test
+    @DisplayName("Should read adminToken from properties configuration")
+    void testLoadPropertiesAdminToken(@TempDir Path tempDir) throws IOException {
+        Path propsFile = tempDir.resolve("config.properties");
+        Files.writeString(propsFile, "targetUrl=https://api.example.com\nadminToken=admin-abc\n");
+
+        assertEquals("admin-abc", loader.loadFromFile(propsFile.toString()).getAdminToken());
+    }
+
+    @Test
     @DisplayName("Evidence settings are off by default and read from YAML and properties")
     void testEvidenceSettings(@TempDir Path tempDir) throws IOException {
         ScanConfig defaults = new ScanConfig();
