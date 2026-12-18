@@ -766,7 +766,7 @@ public class BrokenAuthenticationTestCase implements TestCase {
         if (token == null) {
             return null;
         }
-        String[] parts = token.split("\.", -1);
+        String[] parts = token.split("\\.", -1);
         if (parts.length != 3 || parts[0].isEmpty() || parts[1].isEmpty() || parts[2].isEmpty()) {
             return null;
         }
