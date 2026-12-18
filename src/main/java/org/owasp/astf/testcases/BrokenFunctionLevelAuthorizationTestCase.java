@@ -117,8 +117,10 @@ public class BrokenFunctionLevelAuthorizationTestCase implements TestCase {
     /**
      * Role-matrix check: replays a read-only endpoint as the admin identity ({@code --admin-token}),
      * as the normal configured identity, and with no credentials, then compares what each could
-     * read. An endpoint is an admin-only candidate when the admin gets a 2xx with data and either
-     * its path looks administrative or a lower identity is refused while the admin is not.
+     * read. An endpoint is an admin-only candidate when the admin gets a 2xx with data and the
+     * path looks administrative ({@code admin}, {@code internal}, {@code manage}, {@code staff},
+     * {@code superuser}). Ordinary authenticated endpoints are skipped even when anonymous access
+     * is refused.
      * <p>
      * Skips silently when no admin token is configured. Only GET is replayed: replaying writes with
      * an admin credential mutates target state, so state-changing methods are out of scope here.
@@ -145,9 +147,10 @@ public class BrokenFunctionLevelAuthorizationTestCase implements TestCase {
             HttpResponse lowPriv = httpClient.getWithStatus(url, Map.of());
             HttpResponse anon = httpClient.getWithStatusNoAuth(url);
 
-            boolean adminNamed = looksAdministrative(endpoint.getPath());
-            boolean lowerRefused = (lowPriv != null && !lowPriv.isSuccess()) || (anon != null && !anon.isSuccess());
-            if (!adminNamed && !lowerRefused) {
+            // Only admin-named paths are role-matrix candidates. An ordinary authenticated
+            // endpoint (product list, catalogue) that returns the same body to admin and user
+            // is not function-level authorization missing — anonymous refusal alone is not enough.
+            if (!looksAdministrative(endpoint.getPath())) {
                 return findings;
             }
 

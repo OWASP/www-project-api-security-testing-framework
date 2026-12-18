@@ -571,4 +571,21 @@ class BrokenFunctionLevelAuthorizationTestCaseTest {
         assertTrue(testCase.testRoleMatrix(endpoint, httpClient).isEmpty());
         org.mockito.Mockito.verify(httpClient, org.mockito.Mockito.never()).getWithStatus(anyString(), anyMap());
     }
+
+    @Test
+    @DisplayName("Role matrix: ordinary /api/products with same admin/user body is not a finding")
+    void testRoleMatrixOrdinaryProductsNoFinding() throws IOException {
+        String body = "{\"products\":[{\"id\":1},{\"id\":2}]}";
+        stubRoleMatrix(new HttpResponse(200, body, JSON_HEADERS),
+                new HttpResponse(200, body, JSON_HEADERS),
+                new HttpResponse(401, "{}", JSON_HEADERS));
+
+        EndpointInfo products = new EndpointInfo("/api/products", "GET");
+        products.setBaseUrl("https://example.com");
+        List<Finding> findings = roleMatrixFindings(testCase.execute(products, httpClient));
+
+        assertTrue(findings.isEmpty(),
+                "Anonymous refusal alone must not flag a shared catalogue endpoint, got: "
+                        + findings.stream().map(Finding::getTitle).toList());
+    }
 }
