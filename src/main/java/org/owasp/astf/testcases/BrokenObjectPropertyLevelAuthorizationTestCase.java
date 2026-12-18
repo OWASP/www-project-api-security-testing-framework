@@ -335,13 +335,17 @@ public class BrokenObjectPropertyLevelAuthorizationTestCase implements TestCase 
                 objectMapper.writeValueAsString(probeCreds.password()));
         attempts.add("POST login " + loginUrl);
         HttpResponse login = httpClient.postWithStatus(loginUrl, Map.of(), "application/json", loginBody);
-        Map<String, String> authHeaders = Map.of();
+        String token = null;
         if (login != null && login.isSuccess()) {
-            String token = extractAuthToken(login.getBody());
-            if (token != null) {
-                authHeaders = Map.of("Authorization", "Bearer " + token);
-            }
+            token = extractAuthToken(login.getBody());
         }
+        // Without a login token, getWithStatus would fall back to the scan's own credentials and
+        // could read the scanner's profile (false HIGH when that account is privileged).
+        if (token == null || token.isBlank()) {
+            attempts.add("login failed (no token); skipping profile GETs");
+            return ReadBackResult.miss(attempts);
+        }
+        Map<String, String> authHeaders = Map.of("Authorization", "Bearer " + token);
 
         for (String path : List.of(
                 "/users/v1/" + username,
@@ -353,11 +357,24 @@ public class BrokenObjectPropertyLevelAuthorizationTestCase implements TestCase 
             String url = base + path;
             attempts.add("GET " + url);
             HttpResponse got = httpClient.getWithStatus(url, authHeaders);
-            if (got != null && containsPrivilegedValue(got.getBody(), payload)) {
+            if (got != null
+                    && containsPrivilegedValue(got.getBody(), payload)
+                    && bodyMentionsUsername(got.getBody(), username)) {
                 return ReadBackResult.hit(url, attempts);
             }
         }
         return ReadBackResult.miss(attempts);
+    }
+
+    /** True when the read-back body names the probe account, not some other (e.g. scan) identity. */
+    private boolean bodyMentionsUsername(String body, String username) {
+        if (body == null || username == null || username.isBlank()) {
+            return false;
+        }
+        String lower = body.toLowerCase(Locale.ROOT);
+        String needle = username.toLowerCase(Locale.ROOT);
+        return lower.contains(""" + needle + """) || lower.contains("'" + needle + "'")
+                || lower.contains(":" + needle) || lower.contains("/" + needle);
     }
 
     private boolean containsPrivilegedValue(String body, Map<String, Object> payload) {
