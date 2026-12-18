@@ -39,6 +39,13 @@ public class UnrestrictedAccessToSensitiveFlowsTestCase implements TestCase {
             "login", "signin", "sign-in", "sign_in", "password", "reset", "forgot"
     );
 
+    // Short words that sit inside unrelated ones ("rate" in /separate and /generate, "like" in
+    // /likelihood, "pay" in /payload). They only count as a whole word of the path, or with a plural
+    // or past-tense ending (/likes, /votes, /shared). The longer words above stay substring matches,
+    // so no endpoint that was tested before for those stops being tested (#175).
+    private static final List<String> WHOLE_WORD_PATTERNS = List.of("pay", "buy", "vote", "like", "rate", "share");
+    private static final List<String> WORD_ENDINGS = List.of("", "s", "es", "d");
+
     private static final int FLOW_ABUSE_THRESHOLD = 10; // Requests before rate limiting expected
     // Same body-level throttle phrases as UnrestrictedResourceConsumptionTestCase — docs promise
     // these markers for login/reset flows, and some APIs signal rejection via a 200 body message.
@@ -80,7 +87,23 @@ public class UnrestrictedAccessToSensitiveFlowsTestCase implements TestCase {
 
     private boolean isSensitiveBusinessFlow(EndpointInfo endpoint) {
         String path = endpoint.getPath().toLowerCase(Locale.ROOT);
-        return SENSITIVE_FLOW_PATTERNS.stream().anyMatch(path::contains);
+        if (SENSITIVE_FLOW_PATTERNS.stream().filter(w -> !WHOLE_WORD_PATTERNS.contains(w)).anyMatch(path::contains)) {
+            return true;
+        }
+        // Split camelCase before lower-casing so /payNow is "pay" + "now"; then on anything that is
+        // not a letter or digit.
+        String[] words = endpoint.getPath().replaceAll("([a-z0-9])([A-Z])", "$1-$2")
+                .toLowerCase(Locale.ROOT).split("[^a-z0-9]+");
+        for (String word : words) {
+            for (String pattern : WHOLE_WORD_PATTERNS) {
+                for (String ending : WORD_ENDINGS) {
+                    if (word.equals(pattern + ending)) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
     }
 
     private List<Finding> testAutomatedAbuse(EndpointInfo endpoint, HttpClient httpClient) {
