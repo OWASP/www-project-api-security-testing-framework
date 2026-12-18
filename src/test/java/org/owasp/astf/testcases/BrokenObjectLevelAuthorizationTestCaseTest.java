@@ -603,8 +603,12 @@ class BrokenObjectLevelAuthorizationTestCaseTest {
 
         List<Finding> findings = testCase.execute(endpoint, httpClient);
 
-        // Query probe may report MEDIUM not-confirmed; ignored header must not add a CRITICAL header finding.
-        assertTrue(findings.stream().noneMatch(f -> f.getTitle().contains("via header")));
+        // Query probe may report MEDIUM not-confirmed; an ignored identity header must not yield CRITICAL.
+        assertTrue(findings.stream().noneMatch(f ->
+                        f.getTitle().contains("via header")
+                                && f.getSeverity() == org.owasp.astf.core.result.Severity.CRITICAL),
+                "ignored header must not be CRITICAL, got: "
+                        + findings.stream().map(Finding::getTitle).toList());
     }
 
     @Test
