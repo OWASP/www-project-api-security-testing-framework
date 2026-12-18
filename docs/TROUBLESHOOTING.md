@@ -161,12 +161,12 @@ The release workflow runs the full test suite before building the JAR. If any te
 
 ```bash
 # Delete tag locally and remotely, then re-push after the fix
-git tag -d v2.0.2
-git push origin :refs/tags/v2.0.2
+git tag -d v2.1.0
+git push origin :refs/tags/v2.1.0
 
 # After fixing and merging to main:
-git tag v2.0.2
-git push origin v2.0.2
+git tag v2.1.0
+git push origin v2.1.0
 ```
 
 ---
@@ -203,7 +203,7 @@ We actively want your feedback.
 
 ### Bug Reports
 Use the [Bug Report template](../.github/ISSUE_TEMPLATE/bug_report.md). Include:
-- ASTF version (`java -jar astf-v2.0.2.jar -V`)
+- ASTF version (`java -jar astf-v2.1.0.jar -V`)
 - Java version (`java -version`)
 - The exact command you ran (redact any tokens)
 - Relevant output from `astf-scan.log`

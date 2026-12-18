@@ -16,3 +16,14 @@ jobs:
           distribution: 'temurin'
       - name: Run Security Tests
         run: mvn test
+
+  # Builds the image without pushing it, so a broken Dockerfile fails the pull request, not the release.
+  docker-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the container image
+        run: docker build -t astf:ci .
+      - name: Smoke test the image
+        run: docker run --rm astf:ci --version
+
