@@ -452,6 +452,34 @@ class BrokenObjectPropertyLevelAuthorizationTestCaseTest {
     }
 
     @Test
+    @DisplayName("Login without a token does not confirm via the scan credentials on /me")
+    void loginFailureDoesNotConfirmViaScanToken() throws IOException {
+        EndpointInfo endpoint = new EndpointInfo("/users/v1/register", "POST", "application/json",
+                "{\"username\":\"alice\",\"password\":\"AlicePass1!\"}", true);
+        endpoint.setBaseUrl("https://api.example.com");
+
+        when(httpClient.postWithStatus(anyString(), anyMap(), anyString(), anyString()))
+                .thenAnswer(inv -> {
+                    String url = inv.getArgument(0);
+                    if (url.contains("/login")) {
+                        return ok("{\"message\":\"ok\"}"); // success but no token field
+                    }
+                    return ok("{\"message\":\"Successfully registered\"}");
+                });
+        // If profile GETs were wrongly sent with empty headers, getWithStatus would use the scan token.
+        when(httpClient.getWithStatus(anyString(), anyMap()))
+                .thenReturn(ok("{\"username\":\"scanner\",\"admin\":true}"));
+
+        List<Finding> findings = testCase.execute(endpoint, httpClient);
+
+        assertTrue(findings.stream().noneMatch(f ->
+                        f.getTitle().contains("confirmed on read-back")
+                                && f.getSeverity() == Severity.HIGH),
+                "Must not confirm from the scan identity's profile, got: "
+                        + findings.stream().map(Finding::getTitle).toList());
+    }
+
+    @Test
     @DisplayName("Concurrent register probes keep each endpoint's credentials (no instance-field race)")
     void concurrentRegisterReadBackUsesOwnCredentials() throws Exception {
         // One shared test-case instance, two endpoints at once — the scanner's model.
