@@ -393,7 +393,7 @@ class UnsafeConsumptionOfApisTestCaseTest {
                     Map<String, String> headers = inv.getArgument(4);
                     String body = inv.getArgument(3);
                     if (STRIPE_BODY.equals(body) && (headers == null || headers.isEmpty())) {
-                        return new HttpResponse(200, "{\"received\":true}", Map.of());
+                        return new HttpResponse(200, "{\"id\":\"evt_astf_test\",\"ok\":true}", Map.of());
                     }
                     return new HttpResponse(400, "{\"error\":\"bad\"}", Map.of());
                 });
