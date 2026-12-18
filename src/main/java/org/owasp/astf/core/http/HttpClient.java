@@ -1031,16 +1031,6 @@ public class HttpClient {
     }
 
     /**
-     * Like {@link #sendWithStatusNoAuth(String, String, String, String)}, plus {@code extraHeaders}
-     * (for example forged webhook signature headers) with no scan credentials attached.
-     */
-    public HttpResponse sendWithStatusNoAuth(String method, String url, String contentType, String body,
-                                             Map<String, String> extraHeaders) throws IOException {
-        Map<String, String> headers = extraHeaders != null ? extraHeaders : Map.of();
-        return executeRequestWithStatus(buildBareRequest(method, url, contentType, body, headers), noAuthClient);
-    }
-
-    /**
      * Like {@link #sendWithStatusNoAuth(String, String, String, String)}, plus {@code extraHeaders},
      * so the request differs from the anonymous one only in those headers.
      */
