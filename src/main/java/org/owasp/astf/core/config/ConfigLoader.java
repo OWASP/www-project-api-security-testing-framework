@@ -234,6 +234,10 @@ public class ConfigLoader {
             config.setVerbose(root.get("verbose").asBoolean());
         }
 
+        if (root.has("failOn")) {
+            config.setFailOnSeverity(ScanConfig.parseFailOnSeverity(root.get("failOn").asText()));
+        }
+
         if (root.has("followRedirects")) {
             config.setFollowRedirects(root.get("followRedirects").asBoolean(true));
         }
@@ -432,6 +436,10 @@ public class ConfigLoader {
             config.setVerbose(Boolean.parseBoolean(props.getProperty("verbose")));
         }
 
+        if (props.containsKey("failOn")) {
+            config.setFailOnSeverity(ScanConfig.parseFailOnSeverity(props.getProperty("failOn")));
+        }
+
         if (props.containsKey("followRedirects")) {
             config.setFollowRedirects(Boolean.parseBoolean(props.getProperty("followRedirects").trim()));
         }
@@ -533,6 +541,7 @@ public class ConfigLoader {
             case "timeoutminutes" -> config.setTimeoutMinutes(Integer.parseInt(value));
             case "discoveryenabled" -> config.setDiscoveryEnabled(Boolean.parseBoolean(value));
             case "verbose" -> config.setVerbose(Boolean.parseBoolean(value));
+            case "failon" -> config.setFailOnSeverity(ScanConfig.parseFailOnSeverity(value));
             case "followredirects" -> config.setFollowRedirects(Boolean.parseBoolean(value.trim()));
             case "scopehosts" -> config.setScopeHosts(splitList(value));
             case "proxy_host" -> config.setProxyHost(value);

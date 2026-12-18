@@ -47,9 +47,15 @@ import picocli.CommandLine.Option;
  *   --test-cases           Comma-separated list of test case IDs to run
  *   --exclude-tests        Comma-separated list of test case IDs to skip
  *   --timeout              Scan timeout in minutes (default: 30)
+ *   --fail-on              Lowest finding severity that makes the scan exit 1 (default: INFO, any finding)
  *   --verbose, -v          Enable verbose output
  *   --version, -V          Print version and exit
  *   --help, -h             Show help
+ *
+ * Exit codes:
+ *   0  No finding at or above the --fail-on severity
+ *   1  At least one finding at or above the --fail-on severity
+ *   2  Configuration or scan error
  *
  * Endpoint input precedence (highest to lowest):
  *   1. --endpoints-file (CLI flag)
@@ -167,6 +173,12 @@ public class ASTFCli implements Callable<Integer> {
     @Option(names = {"--timeout"}, description = "Scan timeout in minutes (default: 30)")
     private Integer timeoutMinutes;
 
+    @Option(names = {"--fail-on"}, paramLabel = "<severity>",
+            description = "Lowest finding severity that makes the scan exit 1: CRITICAL, HIGH, MEDIUM, " +
+                          "LOW or INFO (default: INFO, any finding). Findings below it are still " +
+                          "reported but the scan exits 0.")
+    private String failOn;
+
     @Option(names = {"-v", "--verbose"}, description = "Enable verbose output")
     private boolean verbose;
 
@@ -190,11 +202,11 @@ public class ASTFCli implements Callable<Integer> {
             Scanner scanner = new Scanner(config);
             ScanResult result = scanner.scan();
 
-            printResults(result);
+            printResults(result, config);
             writeReport(result, config);
 
-            // Exit code: 0 = no findings, 1 = findings found, 2 = error
-            return result.getTotalFindingsCount() > 0 ? 1 : 0;
+            // Exit code: 0 = nothing at or above --fail-on, 1 = at least one finding at or above it, 2 = error
+            return result.countFindingsAtOrAbove(config.getFailOnSeverity()) > 0 ? 1 : 0;
 
         } catch (IllegalArgumentException e) {
             System.err.println("Configuration error: " + e.getMessage());
@@ -225,6 +237,7 @@ public class ASTFCli implements Callable<Integer> {
         if (noDiscovery) config.setDiscoveryEnabled(false);
         if (openApiSpec != null && !openApiSpec.isBlank()) config.setOpenApiSpec(openApiSpec.trim());
         if (allowDestructive) config.setAllowDestructive(true);
+        if (failOn != null) config.setFailOnSeverity(ScanConfig.parseFailOnSeverity(failOn));
 
         // Output format — precedence: CLI -f > YAML outputFormat > default JSON
         if (format != null) {
@@ -333,7 +346,7 @@ public class ASTFCli implements Callable<Integer> {
         }
     }
 
-    private void printResults(ScanResult result) {
+    private void printResults(ScanResult result, ScanConfig config) {
         System.out.println("=".repeat(60));
         System.out.println("SCAN COMPLETE");
         System.out.println("=".repeat(60));
@@ -348,6 +361,13 @@ public class ASTFCli implements Callable<Integer> {
         System.out.printf("  MEDIUM:   %d%n", summary.getOrDefault(Severity.MEDIUM, 0L));
         System.out.printf("  LOW:      %d%n", summary.getOrDefault(Severity.LOW, 0L));
         System.out.printf("  INFO:     %d%n", summary.getOrDefault(Severity.INFO, 0L));
+
+        Severity failOnSeverity = config.getFailOnSeverity();
+        if (failOnSeverity != Severity.INFO) {
+            System.out.println();
+            System.out.printf("Findings at or above %s (--fail-on): %d%n",
+                    failOnSeverity, result.countFindingsAtOrAbove(failOnSeverity));
+        }
 
         if (verbose && !result.getFindings().isEmpty()) {
             System.out.println();

@@ -103,7 +103,7 @@ Heuristically tests LLM/chatbot-backed endpoints for prompt injection by submitt
 - SARIF output for GitHub Code Scanning dashboards
 - HTML reports for stakeholders and audit evidence
 - CLI and config-file driven — scriptable in any CI system
-- Exit code `1` when findings exist — enables pipeline gating
+- Exit code `1` when findings exist, or only for findings at or above `--fail-on <severity>` — enables pipeline gating
 
 ## Validated Results — OWASP crAPI
 

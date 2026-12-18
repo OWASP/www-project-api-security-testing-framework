@@ -4,6 +4,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.owasp.astf.core.EndpointInfo;
+import org.owasp.astf.core.result.Severity;
 
 import java.util.List;
 
@@ -68,6 +69,37 @@ class ScanConfigTest {
     @DisplayName("Default: outputFormat is JSON")
     void defaultOutputFormat() {
         assertEquals(ScanConfig.OutputFormat.JSON, config.getOutputFormat());
+    }
+
+    @Test
+    @DisplayName("Default: failOnSeverity is INFO, so any finding fails the scan")
+    void defaultFailOnSeverity() {
+        assertEquals(Severity.INFO, config.getFailOnSeverity());
+
+        config.setFailOnSeverity(Severity.HIGH);
+        assertEquals(Severity.HIGH, config.getFailOnSeverity());
+        config.setFailOnSeverity(null);
+        assertEquals(Severity.INFO, config.getFailOnSeverity(), "null restores the default");
+    }
+
+    @Test
+    @DisplayName("parseFailOnSeverity ignores case and surrounding spaces")
+    void parseFailOnSeverityIgnoresCase() {
+        assertEquals(Severity.HIGH, ScanConfig.parseFailOnSeverity("high"));
+        assertEquals(Severity.CRITICAL, ScanConfig.parseFailOnSeverity(" Critical "));
+        assertEquals(Severity.INFO, ScanConfig.parseFailOnSeverity("INFO"));
+    }
+
+    @Test
+    @DisplayName("parseFailOnSeverity rejects anything that is not a severity name")
+    void parseFailOnSeverityRejectsUnknownValues() {
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+                () -> ScanConfig.parseFailOnSeverity("severe"));
+        assertTrue(e.getMessage().contains("severe"), e.getMessage());
+        assertTrue(e.getMessage().contains("CRITICAL, HIGH, MEDIUM, LOW, INFO"), e.getMessage());
+
+        assertThrows(IllegalArgumentException.class, () -> ScanConfig.parseFailOnSeverity(""));
+        assertThrows(IllegalArgumentException.class, () -> ScanConfig.parseFailOnSeverity(null));
     }
 
     @Test

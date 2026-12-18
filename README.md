@@ -179,6 +179,7 @@ Usage: astf [-hvV] [--no-discovery] [--api-key=<apiKey>]
 | `--endpoints-file` | | File of endpoints to test (`METHOD /path` per line). Skips discovery. | — |
 | `--threads` | `-t` | Concurrent threads | `10` |
 | `--timeout` | | Scan timeout in minutes | `30` |
+| `--fail-on` | | Lowest finding severity that makes the scan exit `1`: `CRITICAL`, `HIGH`, `MEDIUM`, `LOW` or `INFO` (case-insensitive). Findings below it are still reported, but the scan exits `0`. Config key: `failOn` | `INFO` (any finding) |
 | `--test-cases` | | Comma-separated test case IDs to run | all |
 | `--exclude-tests` | | Comma-separated test case IDs to skip | none |
 | `--openapi` | | OpenAPI/Swagger spec to take endpoints from: an `http(s)` URL or a local file (JSON or YAML). Replaces the search for a spec; if it cannot be read, automatic discovery runs instead. A URL on another host is fetched without credentials unless the host is in `scopeHosts`. Ignored with `--endpoints-file`. | — |
@@ -234,9 +235,9 @@ Inline `endpoints:` entries in a config file can also carry an optional `request
 
 | Code | Meaning | CI usage |
 |---|---|---|
-| `0` | Scan completed — no findings | Pipeline passes |
-| `1` | Scan completed — findings detected | Gate on HIGH/CRITICAL (see CI/CD section) |
-| `2` | Scan error (bad config, network failure) | Always fail pipeline |
+| `0` | Scan completed — no finding at or above `--fail-on` (default: no findings at all) | Pipeline passes |
+| `1` | Scan completed — at least one finding at or above `--fail-on` (default: any finding) | Fail the pipeline; use `--fail-on HIGH` to gate on HIGH/CRITICAL only |
+| `2` | Scan error (bad config, invalid `--fail-on`, network failure) | Always fail pipeline |
 
 ---
 
@@ -363,9 +364,17 @@ jobs:
           esac
 ```
 
-Exit code `1` means findings of **any** severity were found. To fail only on HIGH or CRITICAL, use the next section instead.
+Exit code `1` means findings of **any** severity were found. To fail only on HIGH or CRITICAL, add `--fail-on HIGH` to the scan command (see the next section).
 
 ### Gate on HIGH/CRITICAL only (not every finding)
+
+Add `--fail-on HIGH`. The scan then exits `1` only when there is a HIGH or CRITICAL finding, and `0` when every finding is MEDIUM or lower. All findings are still written to the report, in any format, so the SARIF upload above is unchanged. Exit code `2` still means a scan error.
+
+```bash
+java -jar astf.jar -u "$API_URL" --token "$TOKEN" -f SARIF -o results.sarif --fail-on HIGH
+```
+
+`--fail-on` is new in 2.1.0. With 2.0.2, check the JSON report instead:
 
 ```bash
 set +e
