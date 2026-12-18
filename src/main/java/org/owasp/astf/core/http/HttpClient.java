@@ -26,6 +26,7 @@ import javax.net.ssl.X509TrustManager;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.owasp.astf.core.config.ScanConfig;
+import org.owasp.astf.core.evidence.EvidenceLog;
 
 import okhttp3.Authenticator;
 import okhttp3.Call;
@@ -94,7 +95,18 @@ public class HttpClient {
      * @param config The scan configuration
      */
     public HttpClient(ScanConfig config) {
-        this(config, builder -> { });
+        this(config, (EvidenceLog) null);
+    }
+
+    /**
+     * Creates a new HTTP client that records every request it sends, and the response, to an
+     * evidence log.
+     *
+     * @param config The scan configuration
+     * @param evidenceLog Where to record each exchange, or null to record nothing
+     */
+    public HttpClient(ScanConfig config, EvidenceLog evidenceLog) {
+        this(config, evidenceLog, builder -> { });
     }
 
     /**
@@ -103,6 +115,11 @@ public class HttpClient {
      * the no-auth client is derived from the result, so both share the same transport.
      */
     HttpClient(ScanConfig config, java.util.function.Consumer<OkHttpClient.Builder> transport) {
+        this(config, null, transport);
+    }
+
+    HttpClient(ScanConfig config, EvidenceLog evidenceLog,
+               java.util.function.Consumer<OkHttpClient.Builder> transport) {
         this.config = config;
         this.defaultHeaders = new HashMap<>(config.getHeaders());
 
@@ -118,6 +135,14 @@ public class HttpClient {
                 // cookie jar has added its Cookie header, so it is the one place that can keep
                 // credentials on the target for every request this client sends.
                 .addNetworkInterceptor(this::pinCredentialsToScope);
+
+        // Added after pinCredentialsToScope, so a hop is recorded as it was actually sent. Every
+        // client below is derived from this builder and records too.
+        if (evidenceLog != null) {
+            EvidenceRecorder recorder = new EvidenceRecorder(evidenceLog);
+            builder.addInterceptor(recorder::interceptCall)
+                    .addNetworkInterceptor(recorder::interceptHop);
+        }
 
         // Configure proxy if specified
         if (config.getProxyHost() != null && !config.getProxyHost().isEmpty()) {

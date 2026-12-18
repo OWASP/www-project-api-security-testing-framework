@@ -17,6 +17,7 @@ import org.apache.logging.log4j.Logger;
 import org.owasp.astf.core.config.ScanConfig;
 import org.owasp.astf.core.discovery.EndpointDiscoveryService;
 import org.owasp.astf.core.discovery.PathTemplateResolver;
+import org.owasp.astf.core.evidence.EvidenceLog;
 import org.owasp.astf.core.http.HttpClient;
 import org.owasp.astf.core.result.Finding;
 import org.owasp.astf.core.result.ScanResult;
@@ -60,13 +61,28 @@ public class Scanner {
      * @param config The scan configuration
      */
     public Scanner(ScanConfig config) {
-        this(config, new TestCaseRegistry());
+        this(config, (EvidenceLog) null);
+    }
+
+    /**
+     * Creates a new scanner that records every HTTP exchange of the scan to an evidence log. The
+     * caller owns the log and closes it after {@link #scan()}.
+     *
+     * @param config The scan configuration
+     * @param evidenceLog Where to record each exchange, or null to record nothing
+     */
+    public Scanner(ScanConfig config, EvidenceLog evidenceLog) {
+        this(config, new TestCaseRegistry(), evidenceLog);
     }
 
     // Package-private so tests can supply their own test cases.
     Scanner(ScanConfig config, TestCaseRegistry testCaseRegistry) {
+        this(config, testCaseRegistry, null);
+    }
+
+    Scanner(ScanConfig config, TestCaseRegistry testCaseRegistry, EvidenceLog evidenceLog) {
         this.config = config;
-        this.httpClient = new HttpClient(config);
+        this.httpClient = new HttpClient(config, evidenceLog);
         this.testCaseRegistry = testCaseRegistry;
         this.discoveryService = new EndpointDiscoveryService(config, httpClient);
 
@@ -93,7 +109,9 @@ public class Scanner {
             boolean specGiven = config.getOpenApiSpec() != null && !config.getOpenApiSpec().isBlank();
             if ((config.isDiscoveryEnabled() || specGiven) && config.getEndpoints().isEmpty()) {
                 logger.info("No endpoints provided. Attempting endpoint discovery...");
-                endpoints = discoverEndpoints();
+                try (EvidenceLog.Attribution ignored = EvidenceLog.attribute("discovery", null)) {
+                    endpoints = discoverEndpoints();
+                }
             } else {
                 endpoints = config.getEndpoints();
                 logger.info("Using {} provided endpoints", endpoints.size());
@@ -130,7 +148,9 @@ public class Scanner {
             // tested.
             List<EndpointInfo> resolvedEndpoints = new ArrayList<>(endpoints.size());
             for (EndpointInfo ep : endpoints) {
-                resolvedEndpoints.add(PathTemplateResolver.resolve(ep, httpClient));
+                try (EvidenceLog.Attribution ignored = EvidenceLog.attribute("path-resolution", ep.toString())) {
+                    resolvedEndpoints.add(PathTemplateResolver.resolve(ep, httpClient));
+                }
             }
             endpoints = resolvedEndpoints;
 
@@ -180,7 +200,11 @@ public class Scanner {
                             boolean finished = false;
                             try {
                                 logger.debug("Executing {} on {}", testCase.getId(), endpoint);
-                                List<Finding> testFindings = testCase.execute(endpoint, httpClient);
+                                List<Finding> testFindings;
+                                try (EvidenceLog.Attribution ignored =
+                                             EvidenceLog.attribute(testCase.getId(), endpoint.toString())) {
+                                    testFindings = testCase.execute(endpoint, httpClient);
+                                }
                                 // Decided here, not from the interrupt flag in finally: an interrupt
                                 // that arrives after execute() returned does not undo a finished task.
                                 finished = true;
