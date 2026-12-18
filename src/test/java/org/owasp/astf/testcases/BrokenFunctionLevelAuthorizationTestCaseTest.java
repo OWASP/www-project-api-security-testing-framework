@@ -366,6 +366,116 @@ class BrokenFunctionLevelAuthorizationTestCaseTest {
         verify(httpClient, times(1)).getWithStatusNoAuth(BASE + "/admin;/");
     }
 
+    /**
+     * GET /api/users works; PUT, DELETE and PATCH without credentials are 403, a plain POST is 405,
+     * and a POST carrying {@code header: DELETE} runs as DELETE.
+     */
+    private EndpointInfo methodBlockedTarget(String overrideHeader) throws IOException {
+        EndpointInfo endpoint = new EndpointInfo("/api/users", "GET");
+        endpoint.setBaseUrl(BASE);
+        when(httpClient.getWithStatus(anyString(), anyMap())).thenReturn(new HttpResponse(404, "{}", Map.of()));
+        when(httpClient.getWithStatus(eq(BASE + "/api/users"), anyMap()))
+                .thenReturn(new HttpResponse(200, "{\"users\":[]}", Map.of()));
+        when(httpClient.getWithStatusNoAuth(anyString()))
+                .thenReturn(new HttpResponse(404, "{\"error\":\"not found\"}", Map.of()));
+        when(httpClient.sendWithStatusNoAuth(anyString(), anyString(), any(), any())).thenAnswer(inv ->
+                "POST".equals(inv.getArgument(0))
+                        ? new HttpResponse(405, "{\"error\":\"method not allowed\"}", Map.of())
+                        : new HttpResponse(403, "{\"error\":\"forbidden\"}", Map.of()));
+        when(httpClient.sendWithStatusNoAuth(eq("POST"), anyString(), any(), any(), anyMap())).thenAnswer(inv -> {
+            Map<String, String> headers = inv.getArgument(4);
+            return "DELETE".equals(headers.get(overrideHeader))
+                    ? new HttpResponse(200, "{\"deleted\":true}", Map.of())
+                    : new HttpResponse(405, "{\"error\":\"method not allowed\"}", Map.of());
+        });
+        return endpoint;
+    }
+
+    private static List<Finding> overrideFindings(List<Finding> findings) {
+        return findings.stream().filter(f -> f.getTitle().startsWith("HTTP Method Override Bypass")).toList();
+    }
+
+    @Test
+    @DisplayName("POST with X-HTTP-Method-Override: DELETE accepted where DELETE is 403 is a HIGH bypass")
+    void testMethodOverrideHeaderBypass() throws IOException {
+        EndpointInfo endpoint = methodBlockedTarget("X-HTTP-Method-Override");
+
+        List<Finding> findings = overrideFindings(testCase.execute(endpoint, httpClient));
+
+        assertEquals(1, findings.size());
+        assertEquals("HTTP Method Override Bypass - DELETE Allowed Without Authorization", findings.get(0).getTitle());
+        assertEquals(Severity.HIGH, findings.get(0).getSeverity());
+        assertTrue(findings.get(0).getRequestDetails().contains("X-HTTP-Method-Override: DELETE"));
+        assertTrue(findings.get(0).getResponseDetails().contains("Plain POST: HTTP 405"));
+    }
+
+    @Test
+    @DisplayName("The other override headers are tried too")
+    void testMethodOverrideAlternateHeader() throws IOException {
+        EndpointInfo endpoint = methodBlockedTarget("X-Method-Override");
+
+        List<Finding> findings = overrideFindings(testCase.execute(endpoint, httpClient));
+
+        assertEquals(1, findings.size());
+        assertTrue(findings.get(0).getRequestDetails().contains("X-Method-Override: DELETE"));
+    }
+
+    @Test
+    @DisplayName("_method query parameter override is reported")
+    void testMethodOverrideQueryParameter() throws IOException {
+        EndpointInfo endpoint = methodBlockedTarget("none");
+        when(httpClient.sendWithStatusNoAuth(anyString(), anyString(), any(), any())).thenAnswer(inv -> {
+            String url = inv.getArgument(1);
+            if (url.endsWith("?_method=PATCH")) {
+                return new HttpResponse(200, "{\"patched\":true}", Map.of());
+            }
+            return "POST".equals(inv.getArgument(0))
+                    ? new HttpResponse(405, "{}", Map.of())
+                    : new HttpResponse(403, "{}", Map.of());
+        });
+
+        List<Finding> findings = overrideFindings(testCase.execute(endpoint, httpClient));
+
+        assertEquals(1, findings.size());
+        assertTrue(findings.get(0).getTitle().contains("PATCH"));
+        assertTrue(findings.get(0).getRequestDetails().contains(BASE + "/api/users?_method=PATCH"));
+    }
+
+    @Test
+    @DisplayName("No override finding when a plain POST is already accepted")
+    void testMethodOverrideQuietWhenPlainPostAccepted() throws IOException {
+        EndpointInfo endpoint = methodBlockedTarget("X-HTTP-Method-Override");
+        when(httpClient.sendWithStatusNoAuth(anyString(), anyString(), any(), any())).thenAnswer(inv ->
+                "POST".equals(inv.getArgument(0))
+                        ? new HttpResponse(201, "{\"created\":true}", Map.of())
+                        : new HttpResponse(403, "{}", Map.of()));
+
+        assertTrue(overrideFindings(testCase.execute(endpoint, httpClient)).isEmpty());
+        verify(httpClient, never()).sendWithStatusNoAuth(anyString(), anyString(), any(), any(), anyMap());
+    }
+
+    @Test
+    @DisplayName("No override probes when the methods are not rejected")
+    void testNoMethodOverrideProbesWhenMethodsNotRejected() throws IOException {
+        EndpointInfo endpoint = methodBlockedTarget("X-HTTP-Method-Override");
+        when(httpClient.sendWithStatusNoAuth(anyString(), anyString(), any(), any()))
+                .thenReturn(new HttpResponse(404, "{}", Map.of()));
+
+        assertTrue(overrideFindings(testCase.execute(endpoint, httpClient)).isEmpty());
+        verify(httpClient, never()).sendWithStatusNoAuth(anyString(), anyString(), any(), any(), anyMap());
+    }
+
+    @Test
+    @DisplayName("Override answered with an HTML fallback is not reported")
+    void testMethodOverrideHtmlFallbackIsQuiet() throws IOException {
+        EndpointInfo endpoint = methodBlockedTarget("none");
+        when(httpClient.sendWithStatusNoAuth(eq("POST"), anyString(), any(), any(), anyMap()))
+                .thenReturn(new HttpResponse(200, "<html><body>App</body></html>",
+                        Map.of("Content-Type", List.of("text/html"))));
+
+        assertTrue(overrideFindings(testCase.execute(endpoint, httpClient)).isEmpty());
+    }
+
     @Test
     @DisplayName("Path variants survive client-side normalisation")
     void testPathBypassVariants() {

@@ -1005,6 +1005,15 @@ public class HttpClient {
         return executeRequestWithStatus(buildBareRequest(method, url, contentType, body, Map.of()), noAuthClient);
     }
 
+    /**
+     * Like {@link #sendWithStatusNoAuth(String, String, String, String)}, plus {@code extraHeaders},
+     * so the request differs from the anonymous one only in those headers.
+     */
+    public HttpResponse sendWithStatusNoAuth(String method, String url, String contentType, String body,
+                                             Map<String, String> extraHeaders) throws IOException {
+        return executeRequestWithStatus(buildBareRequest(method, url, contentType, body, extraHeaders), noAuthClient);
+    }
+
     /** String-body GET variant of {@link #getWithStatusNoAuth(String)}, for callers that only need the response body. */
     public String getNoAuth(String url) throws IOException {
         return executeRequest(createRequest(url, "GET", Map.of(), null, null, true), noAuthClient);
