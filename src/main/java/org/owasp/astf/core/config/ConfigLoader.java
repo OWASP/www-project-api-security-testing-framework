@@ -226,12 +226,28 @@ public class ConfigLoader {
             config.setOpenApiSpec(root.get("openApiSpec").asText().trim());
         }
 
+        if (root.has("evidenceLog") && !root.get("evidenceLog").asText().isBlank()) {
+            config.setEvidenceLogFile(root.get("evidenceLog").asText().trim());
+        }
+
+        if (root.has("evidenceHar") && !root.get("evidenceHar").asText().isBlank()) {
+            config.setEvidenceHarFile(root.get("evidenceHar").asText().trim());
+        }
+
+        if (root.has("evidenceIncludeSecrets")) {
+            config.setEvidenceIncludeSecrets(root.get("evidenceIncludeSecrets").asBoolean());
+        }
+
         if (root.has("allowDestructive")) {
             config.setAllowDestructive(root.get("allowDestructive").asBoolean());
         }
 
         if (root.has("verbose")) {
             config.setVerbose(root.get("verbose").asBoolean());
+        }
+
+        if (root.has("failOn")) {
+            config.setFailOnSeverity(ScanConfig.parseFailOnSeverity(root.get("failOn").asText()));
         }
 
         if (root.has("followRedirects")) {
@@ -424,12 +440,28 @@ public class ConfigLoader {
             config.setDiscoveryEnabled(Boolean.parseBoolean(props.getProperty("discoveryEnabled")));
         }
 
+        if (props.containsKey("evidenceLog") && !props.getProperty("evidenceLog").isBlank()) {
+            config.setEvidenceLogFile(props.getProperty("evidenceLog").trim());
+        }
+
+        if (props.containsKey("evidenceHar") && !props.getProperty("evidenceHar").isBlank()) {
+            config.setEvidenceHarFile(props.getProperty("evidenceHar").trim());
+        }
+
+        if (props.containsKey("evidenceIncludeSecrets")) {
+            config.setEvidenceIncludeSecrets(Boolean.parseBoolean(props.getProperty("evidenceIncludeSecrets").trim()));
+        }
+
         if (props.containsKey("allowDestructive")) {
             config.setAllowDestructive(Boolean.parseBoolean(props.getProperty("allowDestructive")));
         }
 
         if (props.containsKey("verbose")) {
             config.setVerbose(Boolean.parseBoolean(props.getProperty("verbose")));
+        }
+
+        if (props.containsKey("failOn")) {
+            config.setFailOnSeverity(ScanConfig.parseFailOnSeverity(props.getProperty("failOn")));
         }
 
         if (props.containsKey("followRedirects")) {
@@ -533,6 +565,7 @@ public class ConfigLoader {
             case "timeoutminutes" -> config.setTimeoutMinutes(Integer.parseInt(value));
             case "discoveryenabled" -> config.setDiscoveryEnabled(Boolean.parseBoolean(value));
             case "verbose" -> config.setVerbose(Boolean.parseBoolean(value));
+            case "failon" -> config.setFailOnSeverity(ScanConfig.parseFailOnSeverity(value));
             case "followredirects" -> config.setFollowRedirects(Boolean.parseBoolean(value.trim()));
             case "scopehosts" -> config.setScopeHosts(splitList(value));
             case "proxy_host" -> config.setProxyHost(value);

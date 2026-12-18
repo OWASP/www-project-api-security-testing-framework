@@ -2,6 +2,7 @@ package org.owasp.astf.testcases;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -41,6 +42,13 @@ public class BrokenFunctionLevelAuthorizationTestCase implements TestCase {
     );
 
     private static final List<String> SENSITIVE_HTTP_METHODS = List.of("PUT", "DELETE", "PATCH");
+
+    /**
+     * Request headers that frameworks and middleware read to replace the method of a POST
+     * (Express method-override, ASP.NET Web API, Symfony, Google APIs and others).
+     */
+    static final List<String> METHOD_OVERRIDE_HEADERS =
+            List.of("X-HTTP-Method-Override", "X-HTTP-Method", "X-Method-Override");
 
     // A path segment that exactly matches one of these (case-insensitive) is a candidate for
     // privilege-tier substitution — swapping it for a higher-privilege keyword and replaying the
@@ -417,6 +425,7 @@ public class BrokenFunctionLevelAuthorizationTestCase implements TestCase {
         }
 
         String fullUrl = endpoint.getFullUrl();
+        Map<String, HttpResponse> rejectedMethods = new LinkedHashMap<>();
 
         for (String method : SENSITIVE_HTTP_METHODS) {
             try {
@@ -426,8 +435,13 @@ public class BrokenFunctionLevelAuthorizationTestCase implements TestCase {
                 }
                 // The state-changing request is sent without credentials first, since the
                 // finding claims no authorization was needed for it.
+                AtomicReference<HttpResponse> anonymousResponse = new AtomicReference<>();
                 AnonymousFirstProbe.Result probe = AnonymousFirstProbe.probe(httpClient, fullUrl,
-                        () -> httpClient.sendWithStatusNoAuth(method, fullUrl, "application/json", "{}"),
+                        () -> {
+                            HttpResponse r = httpClient.sendWithStatusNoAuth(method, fullUrl, "application/json", "{}");
+                            anonymousResponse.set(r);
+                            return r;
+                        },
                         () -> switch (method) {
                             case "PUT"    -> httpClient.putWithStatus(fullUrl, Map.of(), "application/json", "{}");
                             case "DELETE" -> httpClient.deleteWithStatus(fullUrl, Map.of());
@@ -436,6 +450,11 @@ public class BrokenFunctionLevelAuthorizationTestCase implements TestCase {
                         },
                         r -> r.isSuccess() && isApiResponse(r));
                 HttpResponse testResponse = probe.response();
+
+                HttpResponse rejected = anonymousResponse.get();
+                if (rejected != null && isMethodRejection(rejected.getStatusCode())) {
+                    rejectedMethods.put(method, rejected);
+                }
 
                 if (testResponse != null
                         && testResponse.isSuccess()
@@ -476,6 +495,92 @@ public class BrokenFunctionLevelAuthorizationTestCase implements TestCase {
             }
         }
 
+        if (!rejectedMethods.isEmpty()) {
+            Finding bypass = testMethodOverrideBypass(endpoint, fullUrl, rejectedMethods, httpClient);
+            if (bypass != null) {
+                findings.add(bypass);
+            }
+        }
+
         return findings;
+    }
+
+    private static boolean isMethodRejection(int status) {
+        return status == 401 || status == 403 || status == 405;
+    }
+
+    /**
+     * Runs when a state-changing method sent without credentials was answered 401, 403 or 405.
+     * A gateway or ACL that decides by the request method lets a POST through, and a backend that
+     * honours a method-override header or a {@code _method} query parameter then runs it as the
+     * blocked method. A plain anonymous POST is sent first as a control: if it is accepted on its
+     * own, an accepted override says nothing and the check stops. Otherwise the POST is sent with
+     * each override header, then with {@code _method}, naming each rejected method in turn.
+     *
+     * @return a HIGH finding for the first override that gets a 2xx API response, or null
+     */
+    private Finding testMethodOverrideBypass(EndpointInfo endpoint, String fullUrl,
+                                             Map<String, HttpResponse> rejectedMethods, HttpClient httpClient) {
+        HttpResponse control;
+        try {
+            control = httpClient.sendWithStatusNoAuth("POST", fullUrl, "application/json", "{}");
+        } catch (Exception e) {
+            logger.debug("Error sending the plain POST control for {}: {}", fullUrl, e.getMessage());
+            return null;
+        }
+        if (control == null || control.isSuccess()) {
+            return null;
+        }
+
+        for (Map.Entry<String, HttpResponse> entry : rejectedMethods.entrySet()) {
+            String method = entry.getKey();
+            for (String header : METHOD_OVERRIDE_HEADERS) {
+                try {
+                    HttpResponse response = httpClient.sendWithStatusNoAuth("POST", fullUrl, "application/json", "{}",
+                            Map.of(header, method));
+                    if (response != null && response.isSuccess() && isApiResponse(response)) {
+                        return methodOverrideFinding(endpoint, method, entry.getValue(), control, response,
+                                "POST " + fullUrl + "\n" + header + ": " + method, "the '" + header + "' header");
+                    }
+                } catch (Exception e) {
+                    logger.debug("Error testing {} override ({}) on {}: {}", header, method, fullUrl, e.getMessage());
+                }
+            }
+            String queryUrl = fullUrl + (fullUrl.contains("?") ? "&" : "?") + "_method=" + method;
+            try {
+                HttpResponse response = httpClient.sendWithStatusNoAuth("POST", queryUrl, "application/json", "{}");
+                if (response != null && response.isSuccess() && isApiResponse(response)) {
+                    return methodOverrideFinding(endpoint, method, entry.getValue(), control, response,
+                            "POST " + queryUrl, "the '_method' query parameter");
+                }
+            } catch (Exception e) {
+                logger.debug("Error testing _method override ({}) on {}: {}", method, fullUrl, e.getMessage());
+            }
+        }
+        return null;
+    }
+
+    private Finding methodOverrideFinding(EndpointInfo endpoint, String method, HttpResponse rejected,
+                                          HttpResponse control, HttpResponse accepted, String request, String how) {
+        Finding finding = new Finding(
+                UUID.randomUUID().toString(),
+                "HTTP Method Override Bypass - " + method + " Allowed Without Authorization",
+                String.format("A %s request sent without credentials was answered HTTP %d and a plain POST " +
+                        "HTTP %d, but a POST naming %s in %s, also sent without credentials, was answered " +
+                        "HTTP %d. The rule that blocks %s decides by the request method, and the backend " +
+                        "runs the overridden method.", method, rejected.getStatusCode(), control.getStatusCode(),
+                        method, how, accepted.getStatusCode(), method),
+                Severity.HIGH,
+                getId(),
+                endpoint.getMethod() + " " + endpoint.getPath(),
+                "Disable method-override support unless it is needed, or apply it before authorization so " +
+                "the same rule sees the method the backend will run. Strip X-HTTP-Method-Override, " +
+                "X-HTTP-Method and X-Method-Override from client requests at the gateway."
+        );
+        finding.setRequestDetails(request + " (no credentials)");
+        finding.setResponseDetails(method + ": HTTP " + rejected.getStatusCode() +
+                "\nPlain POST: HTTP " + control.getStatusCode() +
+                "\nOverride: HTTP " + accepted.getStatusCode() + "; body length: " + accepted.getBody().length());
+        return finding;
     }
 }

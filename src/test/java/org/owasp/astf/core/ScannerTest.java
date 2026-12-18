@@ -18,6 +18,7 @@ import org.owasp.astf.testcases.TestCaseRegistry;
 
 import java.io.IOException;
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -279,6 +280,34 @@ class ScannerTest {
     // -------------------------------------------------------------------------
     // Helper
     // -------------------------------------------------------------------------
+
+    @Test
+    @DisplayName("Should send a configured path with percent-escapes as written, not double-encoded")
+    void testConfiguredPathKeepsPercentEscapes() {
+        List<String> requestPaths = new CopyOnWriteArrayList<>();
+        server.setDispatcher(new Dispatcher() {
+            @NotNull
+            @Override
+            public MockResponse dispatch(@NotNull RecordedRequest request) {
+                requestPaths.add(request.getPath());
+                return new MockResponse()
+                        .setResponseCode(401)
+                        .setBody("{\"error\":\"unauthorized\"}");
+            }
+        });
+        ScanConfig config = buildConfig();
+        config.addEndpoint(new EndpointInfo("/api/users/a%40b.com", "GET"));
+
+        new Scanner(config).scan();
+
+        List<String> endpointPaths = requestPaths.stream()
+                .filter(p -> p.startsWith("/api/users/"))
+                .map(p -> p.split("\\?", 2)[0])
+                .distinct()
+                .toList();
+        assertEquals(List.of("/api/users/a%40b.com"), endpointPaths,
+                "The '%' of an existing escape must not be encoded again");
+    }
 
     private ScanConfig buildConfig() {
         ScanConfig config = new ScanConfig();

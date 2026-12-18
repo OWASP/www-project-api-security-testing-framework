@@ -5,6 +5,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.owasp.astf.core.EndpointInfo;
+import org.owasp.astf.core.result.Severity;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -59,6 +60,36 @@ class ConfigLoaderTest {
         Files.writeString(yamlFile, "targetUrl: https://api.example.com\nallowDestructive: true\n");
 
         assertTrue(loader.loadFromFile(yamlFile.toString()).isAllowDestructive());
+    }
+
+    @Test
+    @DisplayName("failOn defaults to INFO and is read from YAML, JSON and properties")
+    void testFailOn(@TempDir Path tempDir) throws IOException {
+        Path yamlFile = tempDir.resolve("config.yaml");
+        Files.writeString(yamlFile, "targetUrl: https://api.example.com\n");
+        assertEquals(Severity.INFO, loader.loadFromFile(yamlFile.toString()).getFailOnSeverity());
+
+        Files.writeString(yamlFile, "targetUrl: https://api.example.com\nfailOn: high\n");
+        assertEquals(Severity.HIGH, loader.loadFromFile(yamlFile.toString()).getFailOnSeverity());
+
+        Path jsonFile = tempDir.resolve("config.json");
+        Files.writeString(jsonFile, "{\"targetUrl\": \"https://api.example.com\", \"failOn\": \"CRITICAL\"}");
+        assertEquals(Severity.CRITICAL, loader.loadFromFile(jsonFile.toString()).getFailOnSeverity());
+
+        Path propsFile = tempDir.resolve("config.properties");
+        Files.writeString(propsFile, "targetUrl=https://api.example.com\nfailOn=Medium\n");
+        assertEquals(Severity.MEDIUM, loader.loadFromFile(propsFile.toString()).getFailOnSeverity());
+    }
+
+    @Test
+    @DisplayName("An invalid failOn value fails the load instead of silently changing the exit code")
+    void testInvalidFailOn(@TempDir Path tempDir) throws IOException {
+        Path yamlFile = tempDir.resolve("config.yaml");
+        Files.writeString(yamlFile, "targetUrl: https://api.example.com\nfailOn: hihg\n");
+
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+                () -> loader.loadFromFile(yamlFile.toString()));
+        assertTrue(e.getMessage().contains("hihg"), e.getMessage());
     }
 
     @Test
@@ -601,6 +632,7 @@ class ConfigLoaderTest {
         System.setProperty("astf.targeturl", "https://sysprop.example.com");
         System.setProperty("astf.verbose", "true");
         System.setProperty("astf.threads", "7");
+        System.setProperty("astf.failon", "low");
         try {
             ScanConfig config = new ScanConfig();
             loader.loadFromSystemProperties("astf.", config);
@@ -608,10 +640,12 @@ class ConfigLoaderTest {
             assertEquals("https://sysprop.example.com/", config.getTargetUrl());
             assertTrue(config.isVerbose());
             assertEquals(7, config.getThreads());
+            assertEquals(Severity.LOW, config.getFailOnSeverity());
         } finally {
             System.clearProperty("astf.targeturl");
             System.clearProperty("astf.verbose");
             System.clearProperty("astf.threads");
+            System.clearProperty("astf.failon");
         }
     }
 
@@ -696,5 +730,33 @@ class ConfigLoaderTest {
 
         assertTrue(config.isFollowRedirects());
         assertTrue(config.getScopeHosts().isEmpty());
+    }
+
+    @Test
+    @DisplayName("Evidence settings are off by default and read from YAML and properties")
+    void testEvidenceSettings(@TempDir Path tempDir) throws IOException {
+        ScanConfig defaults = new ScanConfig();
+        assertNull(defaults.getEvidenceLogFile());
+        assertNull(defaults.getEvidenceHarFile());
+        assertFalse(defaults.isEvidenceIncludeSecrets(), "secrets must be redacted unless asked otherwise");
+
+        Path yamlFile = tempDir.resolve("config.yaml");
+        Files.writeString(yamlFile, """
+                targetUrl: https://api.example.com
+                evidenceLog: " scan.jsonl "
+                evidenceHar: scan.har
+                evidenceIncludeSecrets: true
+                """);
+        ScanConfig yaml = loader.loadFromFile(yamlFile.toString());
+        assertEquals("scan.jsonl", yaml.getEvidenceLogFile());
+        assertEquals("scan.har", yaml.getEvidenceHarFile());
+        assertTrue(yaml.isEvidenceIncludeSecrets());
+
+        Path propsFile = tempDir.resolve("config.properties");
+        Files.writeString(propsFile, "targetUrl=https://api.example.com\nevidenceLog=scan.jsonl\nevidenceHar=\n");
+        ScanConfig props = loader.loadFromFile(propsFile.toString());
+        assertEquals("scan.jsonl", props.getEvidenceLogFile());
+        assertNull(props.getEvidenceHarFile(), "a blank value means no file");
+        assertFalse(props.isEvidenceIncludeSecrets());
     }
 }

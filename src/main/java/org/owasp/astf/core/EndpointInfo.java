@@ -2,11 +2,15 @@ package org.owasp.astf.core;
 
 import java.net.URI;
 import java.net.URISyntaxException;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Represents information about an API endpoint to be tested.
  */
 public class EndpointInfo {
+    private static final Pattern PERCENT_ESCAPE = Pattern.compile("%[0-9A-Fa-f]{2}");
+
     private final String path;
     private final String method;
     private final String contentType;
@@ -103,11 +107,29 @@ public class EndpointInfo {
      */
     private static String encodePath(String rawPath) {
         try {
-            URI uri = new URI("http", "placeholder.invalid", rawPath, null);
-            return uri.getRawPath();
+            // URI's multi-argument constructor always quotes '%', so encode only the text
+            // between existing escapes and copy each escape through as it is.
+            StringBuilder encoded = new StringBuilder();
+            Matcher escape = PERCENT_ESCAPE.matcher(rawPath);
+            int start = 0;
+            while (escape.find()) {
+                encoded.append(encodeSegment(rawPath.substring(start, escape.start())));
+                encoded.append(escape.group());
+                start = escape.end();
+            }
+            encoded.append(encodeSegment(rawPath.substring(start)));
+            return encoded.toString();
         } catch (URISyntaxException e) {
             return rawPath; // fall back to the original string if it's unencodable for some other reason
         }
+    }
+
+    private static String encodeSegment(String text) throws URISyntaxException {
+        if (text.isEmpty()) {
+            return text;
+        }
+        // Prefix a slash so the text is always an absolute path, then drop it again.
+        return new URI("http", "placeholder.invalid", "/" + text, null).getRawPath().substring(1);
     }
 
     @Override

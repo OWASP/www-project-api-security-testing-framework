@@ -63,4 +63,17 @@ public class ScanResult {
     public int getTotalFindingsCount() {
         return findings.size();
     }
+
+    /**
+     * Counts the findings whose severity is {@code minimum} or more severe.
+     *
+     * @param minimum The lowest severity to count; {@link Severity#INFO} counts every finding
+     * @return The number of findings at or above {@code minimum}
+     */
+    public long countFindingsAtOrAbove(Severity minimum) {
+        // Severity is declared from most to least severe, so "at or above" is a lower or equal ordinal.
+        return findings.stream()
+                .filter(finding -> finding.getSeverity().compareTo(minimum) <= 0)
+                .count();
+    }
 }

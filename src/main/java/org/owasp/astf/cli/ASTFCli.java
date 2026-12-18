@@ -1,6 +1,7 @@
 package org.owasp.astf.cli;
 
 import java.io.IOException;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Callable;
@@ -12,6 +13,7 @@ import org.owasp.astf.core.Scanner;
 import org.owasp.astf.core.VersionInfo;
 import org.owasp.astf.core.config.ConfigLoader;
 import org.owasp.astf.core.config.ScanConfig;
+import org.owasp.astf.core.evidence.EvidenceLog;
 import org.owasp.astf.core.result.Finding;
 import org.owasp.astf.core.result.ScanResult;
 import org.owasp.astf.core.result.Severity;
@@ -32,6 +34,9 @@ import picocli.CommandLine.Option;
  *   -u, --url              Target API base URL (required)
  *   -c, --config           Path to configuration file (YAML/JSON/properties)
  *   -o, --output           Output file path
+ *   --evidence-log         Record every HTTP request and response to a JSON Lines file
+ *   --evidence-har         Record every HTTP request and response to a HAR file
+ *   --evidence-include-secrets  Do not redact secrets in the evidence files
  *   -f, --format           Output format: JSON (default), XML, HTML, SARIF
  *   -t, --threads          Number of concurrent threads (default: 10)
  *   --token                Bearer token for authentication
@@ -47,9 +52,15 @@ import picocli.CommandLine.Option;
  *   --test-cases           Comma-separated list of test case IDs to run
  *   --exclude-tests        Comma-separated list of test case IDs to skip
  *   --timeout              Scan timeout in minutes (default: 30)
+ *   --fail-on              Lowest finding severity that makes the scan exit 1 (default: INFO, any finding)
  *   --verbose, -v          Enable verbose output
  *   --version, -V          Print version and exit
  *   --help, -h             Show help
+ *
+ * Exit codes:
+ *   0  No finding at or above the --fail-on severity
+ *   1  At least one finding at or above the --fail-on severity
+ *   2  Configuration or scan error
  *
  * Endpoint input precedence (highest to lowest):
  *   1. --endpoints-file (CLI flag)
@@ -88,6 +99,24 @@ public class ASTFCli implements Callable<Integer> {
 
     @Option(names = {"-o", "--output"}, description = "Output file path for the scan report")
     private String outputFile;
+
+    @Option(names = {"--evidence-log"}, paramLabel = "<file>",
+            description = "Record every HTTP request the scan sends, and the response, to this file as " +
+                          "JSON Lines (one exchange per line, tagged with the check that sent it). " +
+                          "Secrets are redacted and bodies are cut at 64 KB. A file already at the path " +
+                          "is replaced.")
+    private String evidenceLogFile;
+
+    @Option(names = {"--evidence-har"}, paramLabel = "<file>",
+            description = "Record the same exchanges to this file as HAR 1.2, which OWASP ZAP and " +
+                          "browser developer tools can open. Complete when the scan ends. A file already " +
+                          "at the path is replaced.")
+    private String evidenceHarFile;
+
+    @Option(names = {"--evidence-include-secrets"}, description = "Write credentials, cookies and " +
+            "token-like values to the evidence files unredacted. The files are then as sensitive as " +
+            "the credentials; use only for debugging against test accounts.")
+    private boolean evidenceIncludeSecrets;
 
     @Option(names = {"-f", "--format"},
             description = "Output format: JSON (default), XML, HTML, SARIF")
@@ -167,6 +196,12 @@ public class ASTFCli implements Callable<Integer> {
     @Option(names = {"--timeout"}, description = "Scan timeout in minutes (default: 30)")
     private Integer timeoutMinutes;
 
+    @Option(names = {"--fail-on"}, paramLabel = "<severity>",
+            description = "Lowest finding severity that makes the scan exit 1: CRITICAL, HIGH, MEDIUM, " +
+                          "LOW or INFO (default: INFO, any finding). Findings below it are still " +
+                          "reported but the scan exits 0.")
+    private String failOn;
+
     @Option(names = {"-v", "--verbose"}, description = "Enable verbose output")
     private boolean verbose;
 
@@ -187,14 +222,25 @@ public class ASTFCli implements Callable<Integer> {
             System.out.println("Threads: " + config.getThreads());
             System.out.println();
 
-            Scanner scanner = new Scanner(config);
-            ScanResult result = scanner.scan();
+            EvidenceLog evidenceLog;
+            try {
+                evidenceLog = EvidenceLog.open(config);
+            } catch (IOException e) {
+                throw new IllegalArgumentException("Cannot create the evidence file: " + e.getMessage(), e);
+            }
+            ScanResult result;
+            // Closed before the report is written, so the evidence files are complete even if that fails.
+            try (evidenceLog) {
+                Scanner scanner = new Scanner(config, evidenceLog);
+                result = scanner.scan();
+            }
 
-            printResults(result);
+            printResults(result, config);
             writeReport(result, config);
+            printEvidenceFiles(config, evidenceLog);
 
-            // Exit code: 0 = no findings, 1 = findings found, 2 = error
-            return result.getTotalFindingsCount() > 0 ? 1 : 0;
+            // Exit code: 0 = nothing at or above --fail-on, 1 = at least one finding at or above it, 2 = error
+            return result.countFindingsAtOrAbove(config.getFailOnSeverity()) > 0 ? 1 : 0;
 
         } catch (IllegalArgumentException e) {
             System.err.println("Configuration error: " + e.getMessage());
@@ -219,12 +265,16 @@ public class ASTFCli implements Callable<Integer> {
         // CLI options override file-based config
         if (targetUrl != null) config.setTargetUrl(targetUrl);
         if (outputFile != null) config.setOutputFile(outputFile);
+        if (evidenceLogFile != null && !evidenceLogFile.isBlank()) config.setEvidenceLogFile(evidenceLogFile.trim());
+        if (evidenceHarFile != null && !evidenceHarFile.isBlank()) config.setEvidenceHarFile(evidenceHarFile.trim());
+        if (evidenceIncludeSecrets) config.setEvidenceIncludeSecrets(true);
         if (threads != null) config.setThreads(threads);
         if (timeoutMinutes != null) config.setTimeoutMinutes(timeoutMinutes);
         if (verbose) config.setVerbose(true);
         if (noDiscovery) config.setDiscoveryEnabled(false);
         if (openApiSpec != null && !openApiSpec.isBlank()) config.setOpenApiSpec(openApiSpec.trim());
         if (allowDestructive) config.setAllowDestructive(true);
+        if (failOn != null) config.setFailOnSeverity(ScanConfig.parseFailOnSeverity(failOn));
 
         // Output format — precedence: CLI -f > YAML outputFormat > default JSON
         if (format != null) {
@@ -312,6 +362,24 @@ public class ASTFCli implements Callable<Integer> {
             throw new IllegalArgumentException(
                     "Target URL must start with http:// or https://");
         }
+        // Each output file is written separately; two of them on one path would overwrite each other.
+        String evidenceLog = config.getEvidenceLogFile();
+        String evidenceHar = config.getEvidenceHarFile();
+        String report = config.getOutputFile();
+        if (samePath(evidenceLog, evidenceHar) || samePath(evidenceLog, report) || samePath(evidenceHar, report)) {
+            throw new IllegalArgumentException(
+                    "The report, --evidence-log and --evidence-har files must be different files");
+        }
+        if (config.isEvidenceIncludeSecrets() && !EvidenceLog.isRequested(config)) {
+            System.err.println("Warning: --evidence-include-secrets has no effect without --evidence-log or --evidence-har");
+        }
+    }
+
+    private static boolean samePath(String a, String b) {
+        if (a == null || b == null || a.isBlank() || b.isBlank()) {
+            return false;
+        }
+        return Path.of(a).toAbsolutePath().normalize().equals(Path.of(b).toAbsolutePath().normalize());
     }
 
     private void parseProxyUrl(String proxyUrl, ScanConfig config) {
@@ -333,7 +401,7 @@ public class ASTFCli implements Callable<Integer> {
         }
     }
 
-    private void printResults(ScanResult result) {
+    private void printResults(ScanResult result, ScanConfig config) {
         System.out.println("=".repeat(60));
         System.out.println("SCAN COMPLETE");
         System.out.println("=".repeat(60));
@@ -348,6 +416,13 @@ public class ASTFCli implements Callable<Integer> {
         System.out.printf("  MEDIUM:   %d%n", summary.getOrDefault(Severity.MEDIUM, 0L));
         System.out.printf("  LOW:      %d%n", summary.getOrDefault(Severity.LOW, 0L));
         System.out.printf("  INFO:     %d%n", summary.getOrDefault(Severity.INFO, 0L));
+
+        Severity failOnSeverity = config.getFailOnSeverity();
+        if (failOnSeverity != Severity.INFO) {
+            System.out.println();
+            System.out.printf("Findings at or above %s (--fail-on): %d%n",
+                    failOnSeverity, result.countFindingsAtOrAbove(failOnSeverity));
+        }
 
         if (verbose && !result.getFindings().isEmpty()) {
             System.out.println();
@@ -378,6 +453,21 @@ public class ASTFCli implements Callable<Integer> {
         } else {
             // Print to stdout if no output file specified
             System.out.println(reportContent);
+        }
+    }
+
+    private void printEvidenceFiles(ScanConfig config, EvidenceLog evidenceLog) {
+        if (evidenceLog == null) {
+            return;
+        }
+        String redaction = config.isEvidenceIncludeSecrets() ? "secrets NOT redacted" : "secrets redacted";
+        if (config.getEvidenceLogFile() != null) {
+            System.out.printf("Evidence log written to: %s (%d exchanges, %s)%n",
+                    config.getEvidenceLogFile(), evidenceLog.getRecordedCount(), redaction);
+        }
+        if (config.getEvidenceHarFile() != null) {
+            System.out.printf("Evidence HAR written to: %s (%d exchanges, %s)%n",
+                    config.getEvidenceHarFile(), evidenceLog.getRecordedCount(), redaction);
         }
     }
 

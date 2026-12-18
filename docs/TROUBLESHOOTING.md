@@ -30,13 +30,17 @@ mvn package -DskipTests -q
 | `WARN` | Production / CI — only problems |
 | `INFO` | Default — scan progress and finding summaries |
 | `DEBUG` | Diagnosing discovery issues or test failures |
-| `TRACE` | Deep HTTP request/response tracing |
+| `TRACE` | Most detailed framework logging (for the HTTP requests and responses themselves, use `--evidence-log`) |
 
 The rolling log file (`astf-scan.log`) rotates at 10 MB and keeps the last 5 compressed archives. Check it after a scan for the full trace:
 
 ```bash
 cat astf-scan.log | grep "ERROR\|WARN"
 ```
+
+### Seeing exactly what ASTF sent for a finding
+
+The log shows what ASTF decided, not the traffic. To see every request and response, including headers, bodies, redirects and the Basic Auth retry, add `--evidence-log evidence.jsonl` (JSON Lines) or `--evidence-har evidence.har` (for OWASP ZAP or browser developer tools). Each exchange is tagged with the check and endpoint that sent it, so the exchanges behind a finding can be filtered by its `testCaseId` and `endpoint`. Secrets are redacted by default. See [Evidence log](../README.md#evidence-log-every-request-and-response) in the README.
 
 ---
 
@@ -207,6 +211,7 @@ Use the [Bug Report template](../.github/ISSUE_TEMPLATE/bug_report.md). Include:
 - Java version (`java -version`)
 - The exact command you ran (redact any tokens)
 - Relevant output from `astf-scan.log`
+- For a finding you cannot reproduce, the matching lines from `--evidence-log` (secrets are redacted by default, but check before you share them)
 
 [→ Open a bug report](https://github.com/OWASP/www-project-api-security-testing-framework/issues/new?template=bug_report.md)
 
