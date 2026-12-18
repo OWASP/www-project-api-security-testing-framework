@@ -385,7 +385,7 @@ class UnsafeConsumptionOfApisTestCaseTest {
     }
 
     @Test
-    @DisplayName("Stripe webhook accepting an unsigned event and saying received is CRITICAL")
+    @DisplayName("Stripe webhook accepting an unsigned event and echoing evt_astf_test is CRITICAL")
     void testStripeUnsignedAcceptedIsCritical() throws IOException {
         EndpointInfo endpoint = new EndpointInfo("/api/stripe/webhook", "POST");
         when(httpClient.sendWithStatusNoAuth(anyString(), anyString(), anyString(), anyString(), anyMap()))
@@ -471,6 +471,36 @@ class UnsafeConsumptionOfApisTestCaseTest {
         assertTrue(signatureFindings(findings).isEmpty(),
                 "Bare /webhooks management endpoint must not yield a signature finding, got: "
                         + findings.stream().map(Finding::getTitle).toList());
+        verify(httpClient, never()).sendWithStatusNoAuth(
+                anyString(), anyString(), anyString(), anyString(), anyMap());
+    }
+
+    @Test
+    @DisplayName("Generic 'received' acknowledgement alone is not CRITICAL")
+    void testReceivedAloneIsNotCritical() throws IOException {
+        EndpointInfo endpoint = new EndpointInfo("/api/stripe/webhook", "POST");
+        when(httpClient.sendWithStatusNoAuth(anyString(), anyString(), anyString(), anyString(), anyMap()))
+                .thenReturn(new HttpResponse(200, "{\"received\":true}", Map.of()));
+
+        List<Finding> findings = signatureFindings(testCase.execute(endpoint, httpClient));
+
+        assertTrue(findings.stream().noneMatch(f -> f.getTitle().startsWith("Webhook Accepts")),
+                "received alone must not be CRITICAL, got: "
+                        + findings.stream().map(Finding::getTitle).toList());
+        assertTrue(findings.stream().anyMatch(f -> f.getTitle().startsWith("Webhook Signature Check Not Confirmed")),
+                "expected MEDIUM not-confirmed when unsigned event is accepted without an event echo");
+    }
+
+    @Test
+    @DisplayName("Public /callback/request without a webhook or provider name is skipped")
+    void testGenericCallbackPathSkipped() throws IOException {
+        EndpointInfo endpoint = new EndpointInfo("/callback/request", "POST");
+        when(httpClient.sendWithStatusNoAuth(anyString(), anyString(), anyString(), anyString(), anyMap()))
+                .thenReturn(new HttpResponse(200, "{\"received\":true}", Map.of()));
+
+        List<Finding> findings = signatureFindings(testCase.execute(endpoint, httpClient));
+
+        assertTrue(findings.isEmpty());
         verify(httpClient, never()).sendWithStatusNoAuth(
                 anyString(), anyString(), anyString(), anyString(), anyMap());
     }

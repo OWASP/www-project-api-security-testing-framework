@@ -81,11 +81,8 @@ public class UnsafeConsumptionOfApisTestCase implements TestCase {
             "sql syntax", "syntax error", "mysql", "sqlite", "postgresql", "ora-0", "sqlstate"
     );
 
-    // Receiver-shaped paths only. Bare "/webhooks" (subscription CRUD) is excluded — matching
-    // it caused CRITICAL false positives on authenticated management endpoints (#198).
-    private static final List<String> WEBHOOK_SIGNATURE_PATH_MARKERS = List.of(
-            "/hooks/", "/callback/", "/callbacks/"
-    );
+    // Bare "/callback/" and "/hooks/" alone are not enough: public "call me back" forms would
+    // false-positive. Receivers must name a webhook segment or a known provider (#198).
 
     private static final List<String> WEBHOOK_PROVIDERS = List.of("stripe", "github", "slack");
 
@@ -523,8 +520,11 @@ public class UnsafeConsumptionOfApisTestCase implements TestCase {
         if (q >= 0) {
             path = path.substring(0, q);
         }
-        if (WEBHOOK_SIGNATURE_PATH_MARKERS.stream().anyMatch(path::contains)) {
-            return true;
+        boolean providerNamed = WEBHOOK_PROVIDERS.stream().anyMatch(path::contains);
+        boolean webhookNamed = path.contains("webhook");
+        // Require a webhook segment or a known provider name — not bare /callback/ or /hooks/.
+        if (!providerNamed && !webhookNamed) {
+            return false;
         }
         // Singular /webhook/... receiver (not the /webhooks collection).
         if (path.contains("/webhook/") && !path.contains("/webhooks/")) {
@@ -537,7 +537,14 @@ public class UnsafeConsumptionOfApisTestCase implements TestCase {
         int idx = path.indexOf("/webhooks/");
         if (idx >= 0) {
             String rest = path.substring(idx + "/webhooks/".length());
-            return !rest.isEmpty();
+            if (!rest.isEmpty()) {
+                return true;
+            }
+        }
+        // Provider-named hook/callback routes (e.g. /hooks/github, /callback/stripe).
+        if (providerNamed && (path.contains("/hooks/") || path.contains("/callback/")
+                || path.contains("/callbacks/"))) {
+            return true;
         }
         return false;
     }
@@ -585,13 +592,13 @@ public class UnsafeConsumptionOfApisTestCase implements TestCase {
     }
 
     private boolean webhookBodyShowsProcessing(String responseBody) {
-        // Require an explicit processing marker. Any non-empty JSON (e.g. {"id":"wh_1","message":"created"}
-        // from a subscription CRUD endpoint) must not count as processed (#198).
+        // CRITICAL only when the response echoes our benign event. Generic words like "received"
+        // appear in ordinary acknowledgements and must not count (#198).
         if (responseBody == null || responseBody.isBlank()) {
             return false;
         }
         String lower = responseBody.toLowerCase(Locale.ROOT);
-        if (lower.contains("received") || lower.contains("evt_astf_test") || lower.contains("astf-ping")) {
+        if (lower.contains("evt_astf_test") || lower.contains("astf-ping")) {
             return true;
         }
         return lower.contains("challenge") && lower.contains("astf");
