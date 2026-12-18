@@ -371,11 +371,25 @@ public class BrokenObjectPropertyLevelAuthorizationTestCase implements TestCase 
         if (body == null || username == null || username.isBlank()) {
             return false;
         }
+        try {
+            JsonNode node = objectMapper.readTree(body);
+            if (node != null && node.isObject()) {
+                for (String key : List.of("username", "user", "name", "login")) {
+                    JsonNode child = node.get(key);
+                    if (child != null && child.isTextual()
+                            && username.equalsIgnoreCase(child.asText())) {
+                        return true;
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+            // fall through to substring check
+        }
         String lower = body.toLowerCase(Locale.ROOT);
         String needle = username.toLowerCase(Locale.ROOT);
-        return lower.contains(""" + needle + """) || lower.contains("'" + needle + "'")
-                || lower.contains(":" + needle) || lower.contains("/" + needle);
+        return lower.contains(needle);
     }
+
 
     private boolean containsPrivilegedValue(String body, Map<String, Object> payload) {
         if (body == null || body.isEmpty() || payload == null) {
