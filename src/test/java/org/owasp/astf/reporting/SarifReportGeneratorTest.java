@@ -7,7 +7,13 @@ import org.owasp.astf.core.result.Finding;
 import org.owasp.astf.core.result.ScanResult;
 import org.owasp.astf.core.result.Severity;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+
 import java.io.IOException;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.UUID;
 
@@ -88,5 +94,36 @@ class SarifReportGeneratorTest {
 
         assertNotNull(sarif);
         assertTrue(sarif.contains("\"results\""), "Should have results section");
+    }
+
+    @Test
+    @DisplayName("Should use the SARIF 2.1.0 shapes that GitHub code scanning validates")
+    void testShapesAcceptedByCodeScanningUpload() throws IOException {
+        Finding f = new Finding(UUID.randomUUID().toString(), "Test Finding",
+                "Description", Severity.HIGH, "ASTF-API2-2023",
+                "POST /api/login", "Fix it.");
+        ScanResult result = new ScanResult("https://api.example.com", List.of(f));
+        LocalDateTime start = LocalDateTime.of(2026, 12, 1, 14, 30, 5, 123_000_000);
+        result.setScanStartTime(start);
+        result.setScanEndTime(start.plusMinutes(2));
+
+        JsonNode run = new ObjectMapper().readTree(generator.generate(result)).get("runs").get(0);
+
+        JsonNode tags = run.at("/tool/driver/rules/0/properties/tags");
+        assertTrue(tags.isArray(), "propertyBag.tags must be an array of strings");
+        assertEquals(List.of("security", "owasp-api-top10"),
+                List.of(tags.get(0).asText(), tags.get(1).asText()));
+
+        JsonNode location = run.at("/results/0/locations/0");
+        assertFalse(location.has("logicalLocation"), "location has no logicalLocation property");
+        JsonNode logical = location.get("logicalLocations");
+        assertTrue(logical != null && logical.isArray(), "logicalLocations must be an array");
+        assertEquals("POST /api/login", logical.get(0).get("name").asText());
+
+        JsonNode invocation = run.at("/invocations/0");
+        assertEquals(start.atZone(ZoneId.systemDefault()).toInstant(),
+                Instant.parse(invocation.get("startTimeUtc").asText()));
+        assertEquals(start.plusMinutes(2).atZone(ZoneId.systemDefault()).toInstant(),
+                Instant.parse(invocation.get("endTimeUtc").asText()));
     }
 }
