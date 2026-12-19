@@ -195,7 +195,7 @@ class UnauthenticatedChecksWireTest {
     }
 
     @Test
-    @DisplayName("BFLA method escalation: methods that need the scan's token are reported as reachable with credentials")
+    @DisplayName("BFLA method escalation: methods returning 401 anonymously are not flagged even when authenticated requests succeed")
     void bflaMethodNeedsCredentials() throws Exception {
         HttpClient client = start((r, path) -> {
             if (!path.equals("/api/items/1")) return null;
@@ -205,13 +205,41 @@ class UnauthenticatedChecksWireTest {
 
         List<Finding> findings = new BrokenFunctionLevelAuthorizationTestCase().execute(endpoint("/api/items/1", "GET"), client);
 
-        assertFalse(findings.stream().anyMatch(f -> f.getTitle().contains("Without Authorization")), titles(findings));
-        Finding put = only(findings, "PUT Allowed");
-        assertTrue(put.getTitle().contains(PHRASE), put.getTitle());
-        assertEquals(Severity.MEDIUM, put.getSeverity());
-        RecordedRequest firstPut = received.stream()
-                .filter(r -> "/api/items/1".equals(r.getPath()) && "PUT".equals(r.getMethod())).findFirst().orElseThrow();
-        assertNoCredentials(firstPut);
+        assertFalse(findings.stream().anyMatch(f -> f.getTitle().contains("HTTP Method Escalation")), titles(findings));
+        List<RecordedRequest> modifyingProbes = received.stream()
+                .filter(r -> "/api/items/1".equals(r.getPath())
+                        && ("PUT".equals(r.getMethod()) || "DELETE".equals(r.getMethod()) || "PATCH".equals(r.getMethod())))
+                .toList();
+        assertFalse(modifyingProbes.isEmpty());
+        modifyingProbes.forEach(UnauthenticatedChecksWireTest::assertNoCredentials);
+    }
+
+    @Test
+    @DisplayName("BFLA method escalation: PUT returning 403 anonymously and 200 when authenticated is not a false positive")
+    void bflaMethodProtectedWith403() throws Exception {
+        HttpClient client = start((r, path) -> {
+            if (path.equals("/api/products") && "GET".equals(r.getMethod())) {
+                return json(200, "[{\"id\":1}]");
+            }
+            if (path.equals("/api/products/1")) {
+                if ("GET".equals(r.getMethod())) return json(200, "{\"id\":1}");
+                if ("PUT".equals(r.getMethod())) {
+                    return authed(r) ? json(200, "{\"id\":1}") : json(403, "{\"error\":\"forbidden\"}");
+                }
+                return json(405, "{\"error\":\"method not allowed\"}");
+            }
+            return null;
+        });
+
+        List<Finding> findings = new BrokenFunctionLevelAuthorizationTestCase()
+                .execute(endpoint("/api/products/1", "GET"), client);
+
+        assertFalse(findings.stream().anyMatch(f -> f.getTitle().contains("HTTP Method Escalation")), titles(findings));
+        List<RecordedRequest> puts = received.stream()
+                .filter(r -> "/api/products/1".equals(r.getPath()) && "PUT".equals(r.getMethod()))
+                .toList();
+        assertEquals(1, puts.size());
+        assertNoCredentials(puts.get(0));
     }
 
     // ── Security misconfiguration: debug endpoints ─────────────────────────

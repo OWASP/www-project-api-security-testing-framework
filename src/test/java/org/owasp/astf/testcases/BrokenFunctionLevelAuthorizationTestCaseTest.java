@@ -104,6 +104,103 @@ class BrokenFunctionLevelAuthorizationTestCaseTest {
     }
 
     @Test
+    @DisplayName("Should NOT flag method escalation when anonymous PUT returns 401 even if authenticated PUT returns 200 (issue #223)")
+    void testNoMethodEscalationWhenAnonymous401AndAuthenticated200() throws IOException {
+        EndpointInfo endpoint = new EndpointInfo("/api/products/1", "GET");
+        endpoint.setBaseUrl("https://example.com");
+
+        when(httpClient.getWithStatus(anyString(), anyMap()))
+                .thenReturn(new HttpResponse(404, "{}", Map.of()));
+        when(httpClient.getWithStatus(eq("https://example.com/api/products/1"), anyMap()))
+                .thenReturn(new HttpResponse(200, "{\"id\":1}", Map.of("Content-Type", List.of("application/json"))));
+        when(httpClient.getWithStatusNoAuth(anyString()))
+                .thenReturn(new HttpResponse(404, "{}", Map.of()));
+
+        when(httpClient.sendWithStatusNoAuth(anyString(), anyString(), any(), any()))
+                .thenAnswer(inv -> "POST".equals(inv.getArgument(0))
+                        ? new HttpResponse(405, "{\"error\":\"method not allowed\"}", Map.of())
+                        : new HttpResponse(401, "{\"error\":\"unauthorized\"}", Map.of()));
+        when(httpClient.sendWithStatusNoAuth(eq("POST"), anyString(), any(), any(), anyMap()))
+                .thenReturn(new HttpResponse(405, "{\"error\":\"method not allowed\"}", Map.of()));
+
+        // Authenticated calls would succeed if retried, but must not be used to report method escalation.
+        when(httpClient.putWithStatus(anyString(), anyMap(), anyString(), anyString()))
+                .thenReturn(new HttpResponse(200, "{\"id\":1}", Map.of("Content-Type", List.of("application/json"))));
+        when(httpClient.deleteWithStatus(anyString(), anyMap()))
+                .thenReturn(new HttpResponse(200, "{}", Map.of()));
+        when(httpClient.patchWithStatus(anyString(), anyMap(), anyString(), anyString()))
+                .thenReturn(new HttpResponse(200, "{}", Map.of()));
+
+        List<Finding> findings = testCase.execute(endpoint, httpClient);
+
+        assertTrue(findings.stream().noneMatch(f -> f.getTitle().contains("Method Escalation")),
+                "Authenticated PUT/DELETE/PATCH succeeding after anonymous 401 must not trigger method escalation");
+        verify(httpClient, never()).putWithStatus(anyString(), anyMap(), anyString(), anyString());
+        verify(httpClient, never()).deleteWithStatus(anyString(), anyMap());
+        verify(httpClient, never()).patchWithStatus(anyString(), anyMap(), anyString(), anyString());
+    }
+
+    @Test
+    @DisplayName("Should NOT flag method escalation when anonymous PUT returns 403 even if authenticated PUT returns 200 (issue #223)")
+    void testNoMethodEscalationWhenAnonymous403AndAuthenticated200() throws IOException {
+        EndpointInfo endpoint = new EndpointInfo("/api/products/1", "GET");
+        endpoint.setBaseUrl("https://example.com");
+
+        when(httpClient.getWithStatus(anyString(), anyMap()))
+                .thenReturn(new HttpResponse(404, "{}", Map.of()));
+        when(httpClient.getWithStatus(eq("https://example.com/api/products/1"), anyMap()))
+                .thenReturn(new HttpResponse(200, "{\"id\":1}", Map.of("Content-Type", List.of("application/json"))));
+        when(httpClient.getWithStatusNoAuth(anyString()))
+                .thenReturn(new HttpResponse(404, "{}", Map.of()));
+
+        when(httpClient.sendWithStatusNoAuth(anyString(), anyString(), any(), any()))
+                .thenAnswer(inv -> {
+                    String method = inv.getArgument(0);
+                    if ("PUT".equals(method)) {
+                        return new HttpResponse(403, "{\"error\":\"forbidden\"}", Map.of());
+                    }
+                    return new HttpResponse(405, "{\"error\":\"method not allowed\"}", Map.of());
+                });
+        when(httpClient.sendWithStatusNoAuth(eq("POST"), anyString(), any(), any(), anyMap()))
+                .thenReturn(new HttpResponse(405, "{\"error\":\"method not allowed\"}", Map.of()));
+        when(httpClient.putWithStatus(anyString(), anyMap(), anyString(), anyString()))
+                .thenReturn(new HttpResponse(200, "{\"id\":1}", Map.of("Content-Type", List.of("application/json"))));
+
+        List<Finding> findings = testCase.execute(endpoint, httpClient);
+
+        assertTrue(findings.stream().noneMatch(f -> f.getTitle().contains("Method Escalation")),
+                "Authenticated PUT succeeding after anonymous 403 must not trigger method escalation");
+        verify(httpClient, never()).putWithStatus(anyString(), anyMap(), anyString(), anyString());
+    }
+
+    @Test
+    @DisplayName("Should still report HIGH finding when anonymous PUT itself succeeds")
+    void testAnonymousPutAllowedStillReportedHigh() throws IOException {
+        EndpointInfo endpoint = new EndpointInfo("/api/products/1", "GET");
+        endpoint.setBaseUrl("https://example.com");
+
+        when(httpClient.getWithStatus(anyString(), anyMap()))
+                .thenReturn(new HttpResponse(404, "{}", Map.of()));
+        when(httpClient.getWithStatus(eq("https://example.com/api/products/1"), anyMap()))
+                .thenReturn(new HttpResponse(200, "{\"id\":1}", Map.of("Content-Type", List.of("application/json"))));
+        when(httpClient.getWithStatusNoAuth(anyString()))
+                .thenReturn(new HttpResponse(404, "{}", Map.of()));
+        when(httpClient.sendWithStatusNoAuth(anyString(), anyString(), any(), any()))
+                .thenAnswer(inv -> "PUT".equals(inv.getArgument(0))
+                        ? new HttpResponse(200, "{\"id\":1}", Map.of("Content-Type", List.of("application/json")))
+                        : new HttpResponse(405, "{\"error\":\"method not allowed\"}", Map.of()));
+
+        List<Finding> findings = testCase.execute(endpoint, httpClient);
+
+        List<Finding> escalation = findings.stream()
+                .filter(f -> f.getTitle().contains("Method Escalation"))
+                .toList();
+        assertEquals(1, escalation.size());
+        assertEquals("HTTP Method Escalation - PUT Allowed Without Authorization", escalation.get(0).getTitle());
+        assertEquals(Severity.HIGH, escalation.get(0).getSeverity());
+    }
+
+    @Test
     @DisplayName("Should NOT flag method escalation when responses are an SPA/reverse-proxy HTML fallback (regression)")
     void testNoMethodEscalationOnHtmlFallback() throws IOException {
         EndpointInfo endpoint = new EndpointInfo("/api/users", "GET");
