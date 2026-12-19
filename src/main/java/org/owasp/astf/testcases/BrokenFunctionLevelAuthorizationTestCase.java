@@ -488,6 +488,13 @@ public class BrokenFunctionLevelAuthorizationTestCase implements TestCase {
                     finding.setRequestDetails(method + " " + fullUrl +
                             (probe.anonymous() ? " (no credentials)" : " (" + probe.sentWith() + ")"));
                     finding.setResponseDetails("HTTP " + testResponse.getStatusCode());
+                    // The HTML, SARIF and XML reports print only the evidence field, so without it this
+                    // finding showed nothing to check (issue #223).
+                    finding.setEvidence(probe.anonymous()
+                            ? method + " without credentials: HTTP " + testResponse.getStatusCode()
+                            : method + " without credentials: " + describeStatus(anonymousResponse.get())
+                                    + "; " + method + " " + probe.sentWith() + ": HTTP "
+                                    + testResponse.getStatusCode());
                     findings.add(finding);
                 }
             } catch (Exception e) {
@@ -582,5 +589,9 @@ public class BrokenFunctionLevelAuthorizationTestCase implements TestCase {
                 "\nPlain POST: HTTP " + control.getStatusCode() +
                 "\nOverride: HTTP " + accepted.getStatusCode() + "; body length: " + accepted.getBody().length());
         return finding;
+    }
+
+    private static String describeStatus(HttpResponse response) {
+        return response == null ? "no response" : "HTTP " + response.getStatusCode();
     }
 }

@@ -131,6 +131,37 @@ class UnrestrictedAccessToSensitiveFlowsTestCaseTest {
     }
 
     @Test
+    @DisplayName("Short words inside unrelated path words (/separate, /likelihood, /generate, /payload) are not sensitive flows (#175)")
+    void testShortWordsInsideOtherWordsAreNotSensitive() throws IOException {
+        for (String path : List.of("/api/separate", "/api/likelihood", "/api/generate", "/api/payload",
+                "/api/moderate", "/api/shareholders")) {
+            org.mockito.Mockito.reset(httpClient);
+
+            List<Finding> findings = testCase.execute(new EndpointInfo(path, "POST"), httpClient);
+
+            assertTrue(findings.isEmpty(), path + " must be skipped, got: " + findings);
+            org.mockito.Mockito.verifyNoInteractions(httpClient);
+        }
+    }
+
+    @Test
+    @DisplayName("The same short words as a whole path word, plural, or camelCase part are still tested (#175)")
+    void testShortWordsAsWholeWordsStillSensitive() throws IOException {
+        for (String path : List.of("/api/like", "/api/likes", "/api/v1/pay", "/api/pay-now", "/api/payNow",
+                "/api/votes", "/api/rate", "/api/{id}/share", "/api/items/shared", "/api/buy", "/api/payments")) {
+            org.mockito.Mockito.reset(httpClient);
+            HttpResponse ok = ok();
+            when(httpClient.postWithStatus(anyString(), anyMap(), anyString(), anyString()))
+                    .thenReturn(ok, ok, ok, ok, ok, ok, ok, ok, ok, ok);
+
+            List<Finding> findings = testCase.execute(new EndpointInfo(path, "POST"), httpClient);
+
+            assertTrue(findings.stream().anyMatch(f -> f.getTitle().contains("Rate Limiting")),
+                    path + " must still be tested, got: " + findings);
+        }
+    }
+
+    @Test
     @DisplayName("Should report MEDIUM finding when bot protection headers are absent on sensitive path")
     void testBotProtectionMissing() throws IOException {
         // /api/register contains "register" — a sensitive flow pattern

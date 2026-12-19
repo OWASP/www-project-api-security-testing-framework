@@ -355,7 +355,7 @@ public class BrokenAuthenticationTestCase implements TestCase {
         String fullUrl = endpoint.getFullUrl();
         try {
             LockoutRun anonymousRun = runLockoutAttempts(httpClient, fullUrl, true);
-            if (anonymousRun == null || anonymousRun.lockoutSeen()) {
+            if (anonymousRun == null || anonymousRun.lockoutSeen() || anonymousRun.pathNotServed()) {
                 return findings;
             }
             if (!anonymousRun.rejectedBeforeHandler()) {
@@ -375,7 +375,7 @@ public class BrokenAuthenticationTestCase implements TestCase {
             }
 
             LockoutRun credentialedRun = runLockoutAttempts(httpClient, fullUrl, false);
-            if (credentialedRun == null || credentialedRun.lockoutSeen()) {
+            if (credentialedRun == null || credentialedRun.lockoutSeen() || credentialedRun.pathNotServed()) {
                 return findings;
             }
             if (credentialedRun.rejectedBeforeHandler()) {
@@ -400,14 +400,18 @@ public class BrokenAuthenticationTestCase implements TestCase {
      * @param lockoutSeen           true if an attempt was answered 429 or 423
      * @param rejectedBeforeHandler true if every attempt was answered 401/403 the same way as a
      *                              request to a path that does not exist, sent the same way
+     * @param pathNotServed         true if every attempt was answered 404 exactly as a made-up sibling
+     *                              path is, so no login handler exists here and lockout cannot be judged
      */
-    private record LockoutRun(HttpResponse lastResponse, boolean lockoutSeen, boolean rejectedBeforeHandler) { }
+    private record LockoutRun(HttpResponse lastResponse, boolean lockoutSeen, boolean rejectedBeforeHandler,
+                              boolean pathNotServed) { }
 
     /** @return the run, or {@code null} if an attempt got no response at all */
     private LockoutRun runLockoutAttempts(HttpClient httpClient, String fullUrl, boolean anonymous)
             throws IOException {
         HttpResponse lastResponse = null;
         boolean allRejected = true;
+        boolean allNotFound = true;
         for (int attempt = 0; attempt < BRUTE_FORCE_ATTEMPTS; attempt++) {
             lastResponse = postLogin(httpClient, fullUrl, anonymous,
                     String.format("{\"username\":\"admin\",\"password\":\"WrongPass-%d!\"}", attempt));
@@ -415,14 +419,20 @@ public class BrokenAuthenticationTestCase implements TestCase {
                 return null;
             }
             if (lastResponse.isRateLimited() || lastResponse.getStatusCode() == 423) {
-                return new LockoutRun(lastResponse, true, false);
+                return new LockoutRun(lastResponse, true, false, false);
             }
             int status = lastResponse.getStatusCode();
             allRejected &= status == 401 || status == 403;
+            allNotFound &= status == 404;
         }
         boolean rejectedBeforeHandler = allRejected
                 && answeredLikeUnknownPath(httpClient, fullUrl, anonymous, lastResponse);
-        return new LockoutRun(lastResponse, false, rejectedBeforeHandler);
+        // A real login handler can also answer 404 ("user not found"), so a 404 only means "no handler
+        // here" when a made-up sibling path gets the identical answer. Comparing status and body is
+        // what keeps that real case reported (issues #144, #165).
+        boolean pathNotServed = allNotFound
+                && answeredLikeUnknownPath(httpClient, fullUrl, anonymous, lastResponse);
+        return new LockoutRun(lastResponse, false, rejectedBeforeHandler, pathNotServed);
     }
 
     /**
