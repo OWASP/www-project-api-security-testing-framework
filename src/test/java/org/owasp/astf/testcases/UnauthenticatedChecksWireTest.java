@@ -190,6 +190,7 @@ class UnauthenticatedChecksWireTest {
         Finding put = only(findings, "PUT Allowed");
         assertEquals("HTTP Method Escalation - PUT Allowed Without Authorization", put.getTitle());
         assertEquals(Severity.HIGH, put.getSeverity());
+        assertEquals("PUT without credentials: HTTP 200", put.getEvidence());
         received.stream().filter(r -> "/api/items/1".equals(r.getPath()) && !"GET".equals(r.getMethod()))
                 .forEach(UnauthenticatedChecksWireTest::assertNoCredentials);
     }
@@ -209,6 +210,8 @@ class UnauthenticatedChecksWireTest {
         Finding put = only(findings, "PUT Allowed");
         assertTrue(put.getTitle().contains(PHRASE), put.getTitle());
         assertEquals(Severity.MEDIUM, put.getSeverity());
+        assertTrue(put.getEvidence().startsWith("PUT without credentials: HTTP 401; PUT "), put.getEvidence());
+        assertTrue(put.getEvidence().endsWith(": HTTP 200"), put.getEvidence());
         RecordedRequest firstPut = received.stream()
                 .filter(r -> "/api/items/1".equals(r.getPath()) && "PUT".equals(r.getMethod())).findFirst().orElseThrow();
         assertNoCredentials(firstPut);

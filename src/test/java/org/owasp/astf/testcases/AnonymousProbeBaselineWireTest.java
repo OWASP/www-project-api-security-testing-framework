@@ -191,6 +191,57 @@ class AnonymousProbeBaselineWireTest {
     }
 
     @Test
+    @DisplayName("Lockout: a path that answers 404 exactly like an unknown sibling has no login handler, so nothing is reported")
+    void lockoutNotServedPathReportsNothing() throws Exception {
+        HttpClient client = start(false, (r, path) -> json(404, "{\"error\":\"not found\"}"));
+
+        List<Finding> findings = new BrokenAuthenticationTestCase().testBruteForceLockout(endpoint(LOGIN, "POST"), client);
+
+        assertTrue(findings.isEmpty(), titles(findings));
+    }
+
+    @Test
+    @DisplayName("Lockout: a gateway that answers every anonymous call with the same 404 is retried with credentials and a real login without lockout is reported")
+    void lockoutAnonymousNotServedRetriedWithCredentials() throws Exception {
+        HttpClient client = start(true, (r, path) -> {
+            if (!authed(r)) return json(404, "{\"error\":\"not found\"}");
+            if (path.equals(LOGIN)) return json(401, "{\"error\":\"invalid username or password\"}");
+            return null;
+        });
+
+        List<Finding> findings = new BrokenAuthenticationTestCase().testBruteForceLockout(endpoint(LOGIN, "POST"), client);
+
+        assertEquals(1, findings.size(), titles(findings));
+        assertEquals(lockoutTitle() + AnonymousFirstProbe.CREDENTIALED_SUFFIX, findings.get(0).getTitle());
+        assertTrue(loginRequests().stream().anyMatch(AnonymousProbeBaselineWireTest::authed),
+                "the attempts must be repeated with the configured credentials");
+    }
+
+    @Test
+    @DisplayName("Lockout: a path that is not served with or without credentials reports nothing")
+    void lockoutNotServedWithCredentialsToo() throws Exception {
+        HttpClient client = start(true, (r, path) -> json(404, "{\"error\":\"not found\"}"));
+
+        List<Finding> findings = new BrokenAuthenticationTestCase().testBruteForceLockout(endpoint(LOGIN, "POST"), client);
+
+        assertTrue(findings.isEmpty(), titles(findings));
+    }
+
+    @Test
+    @DisplayName("Lockout: a real login handler that answers 404 for an unknown account is still reported")
+    void lockoutHandlerAnswers404StillReported() throws Exception {
+        HttpClient client = start(false, (r, path) ->
+                path.equals(LOGIN) ? json(404, "{\"error\":\"user not found\"}") : json(404, "{\"error\":\"not found\"}"));
+
+        List<Finding> findings = new BrokenAuthenticationTestCase().testBruteForceLockout(endpoint(LOGIN, "POST"), client);
+
+        assertEquals(1, findings.size(), titles(findings));
+        assertEquals(lockoutTitle(), findings.get(0).getTitle());
+        assertEquals(Severity.MEDIUM, findings.get(0).getSeverity());
+        assertEquals(8, loginRequests().size(), "all attempts must be sent");
+    }
+
+    @Test
     @DisplayName("Lockout: a gateway rejecting anonymous calls is not missing lockout; retried with credentials and labelled")
     void lockoutGatewayRejectsAnonymousRetriesWithCredentials() throws Exception {
         HttpClient client = start(true, (r, path) -> {
