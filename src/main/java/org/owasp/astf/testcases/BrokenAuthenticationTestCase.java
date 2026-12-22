@@ -355,14 +355,21 @@ public class BrokenAuthenticationTestCase implements TestCase {
         String fullUrl = endpoint.getFullUrl();
         try {
             LockoutRun anonymousRun = runLockoutAttempts(httpClient, fullUrl, true);
-            if (anonymousRun == null || anonymousRun.lockoutSeen() || anonymousRun.pathNotServed()) {
+            if (anonymousRun == null || anonymousRun.lockoutSeen()) {
                 return findings;
             }
-            if (!anonymousRun.rejectedBeforeHandler()) {
+            // A gateway can answer every unauthenticated request with the same 404 to hide its routes
+            // while forwarding authenticated ones to a real login, so an anonymous "not served" is
+            // retried with credentials like an anonymous 401/403 is. Without credentials there is
+            // nothing to retry with and nothing to report.
+            if (anonymousRun.pathNotServed() && !httpClient.hasConfiguredCredentials()) {
+                return findings;
+            }
+            if (!anonymousRun.pathNotServed() && !anonymousRun.rejectedBeforeHandler()) {
                 findings.add(lockoutFinding(endpoint, anonymousRun, true, null));
                 return findings;
             }
-            if (!httpClient.hasConfiguredCredentials()) {
+            if (!anonymousRun.pathNotServed() && !httpClient.hasConfiguredCredentials()) {
                 // 2.0.2 reported missing lockout here. It may only be a global authentication filter
                 // answering before the login handler, which cannot be told apart without credentials, so
                 // keep the finding at LOW and say so, instead of staying silent.

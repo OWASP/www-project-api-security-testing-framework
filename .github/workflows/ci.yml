@@ -26,4 +26,15 @@ jobs:
         run: docker build -t astf:ci .
       - name: Smoke test the image
         run: docker run --rm astf:ci --version
+      - name: Write a report into a mounted folder as the host user
+        # A bind mount keeps the host user's ownership, so this fails if the image cannot write
+        # there when run the way the README says.
+        run: |
+          mkdir -p "$RUNNER_TEMP/report" "$RUNNER_TEMP/site"
+          echo '{"ok":true}' > "$RUNNER_TEMP/site/index.json"
+          (cd "$RUNNER_TEMP/site" && python3 -m http.server 8099 --bind 127.0.0.1 >/dev/null 2>&1 &)
+          sleep 2
+          docker run --rm --network host --user "$(id -u):$(id -g)" -v "$RUNNER_TEMP/report:/work" astf:ci \
+            -u http://127.0.0.1:8099 --no-discovery --test-cases ASTF-API8-2023 -f JSON -o report.json || true
+          test -s "$RUNNER_TEMP/report/report.json"
 

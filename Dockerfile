@@ -7,7 +7,9 @@ RUN mvn --batch-mode --no-transfer-progress package -DskipTests \
  && cp "$(ls target/api-security-testing-framework-*.jar | grep -v '/original-' | head -n 1)" /astf.jar
 
 # Runtime stage: JRE only, non-root. Reports are written to /work, so mount a
-# directory there:  docker run --rm -v "$PWD:/work" <image> -u https://api.example.com -f HTML -o report.html
+# directory there. A bind mount keeps the host user's ownership, so run as that user or the report
+# cannot be written:
+#   docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work" <image> -u https://api.example.com -f HTML -o report.html
 FROM eclipse-temurin:21-jre
 RUN useradd --system --uid 10001 --create-home astf && mkdir /work && chown astf /work
 COPY --from=build /astf.jar /opt/astf/astf.jar

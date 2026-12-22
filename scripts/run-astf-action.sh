@@ -19,7 +19,10 @@ if [ -z "$jar" ]; then
     # /releases/latest redirects to /releases/tag/<tag>; reading the redirect needs no API token.
     final=$(curl -fsSL -o /dev/null -w '%{url_effective}' "https://github.com/$REPO/releases/latest") || {
       echo "::error::Could not look up the latest ASTF release."; exit 2; }
-    tag="${final##*/}"
+    case "$final" in
+      */releases/tag/*) tag="${final##*/}" ;;
+      *) echo "::error::The repository has no published release to use for version 'latest'. Set the version input."; exit 2 ;;
+    esac
   fi
   case "$tag" in v*) ;; *) tag="v$tag" ;; esac
   jar="astf-$tag.jar"
@@ -41,11 +44,18 @@ format="$(printf '%s' "${ASTF_FORMAT:-SARIF}" | tr '[:lower:]' '[:upper:]')"
 report="${ASTF_OUTPUT:-astf-results.sarif}"
 args+=(-f "$format" -o "$report")
 if [ -n "${ASTF_EXTRA_ARGS:-}" ]; then
+  extra=()
   read -r -a extra <<< "$ASTF_EXTRA_ARGS"   # split on whitespace; quoting is not supported
-  args+=("${extra[@]}")
+  # An empty array is an unbound variable under set -u in bash older than 4.4
+  # (the system bash on macOS runners), which happens when extra-args is only whitespace.
+  [ "${#extra[@]}" -gt 0 ] && args+=("${extra[@]}")
 fi
 
-java -jar "$jar" "${args[@]}"
+# setup-java puts its JDK first on PATH too, but the path it reports is the one that is certain.
+java_bin=java
+[ -n "${ASTF_JAVA_HOME:-}" ] && [ -x "${ASTF_JAVA_HOME}/bin/java" ] && java_bin="${ASTF_JAVA_HOME}/bin/java"
+
+"$java_bin" -jar "$jar" "${args[@]}"
 rc=$?
 out exit-code "$rc"
 out report-path "$report"

@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
+import java.util.regex.Pattern;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -40,11 +41,15 @@ public class UnrestrictedAccessToSensitiveFlowsTestCase implements TestCase {
     );
 
     // Short words that sit inside unrelated ones ("rate" in /separate and /generate, "like" in
-    // /likelihood, "pay" in /payload). They only count as a whole word of the path, or with a plural
-    // or past-tense ending (/likes, /votes, /shared). The longer words above stay substring matches,
-    // so no endpoint that was tested before for those stops being tested (#175).
+    // /likelihood, "pay" in /payload). They count only as a whole word of the path: the word itself,
+    // a plural, past tense or -ing/-er form, with an optional up/down/un/re/pre/dis prefix
+    // (/likes, /ratings, /voting, /upvote, /downvote, /unlike, /repay, /prepay, /sharing). The longer
+    // words above stay substring matches, so no endpoint that was tested before for those stops being
+    // tested (#175).
     private static final List<String> WHOLE_WORD_PATTERNS = List.of("pay", "buy", "vote", "like", "rate", "share");
-    private static final List<String> WORD_ENDINGS = List.of("", "s", "es", "d");
+    private static final Pattern WHOLE_WORD_FORMS = Pattern.compile(
+            "(?:up|down|un|re|pre|dis)?(?:(?:pay|buy)(?:s|ing|er|ers)?|vote(?:s|d)?|voting|voters?|like(?:s|d)?|liking"
+            + "|rate(?:s|d)?|rating(?:s)?|raters?|share(?:s|d)?|sharing|sharers?)");
 
     private static final int FLOW_ABUSE_THRESHOLD = 10; // Requests before rate limiting expected
     // Same body-level throttle phrases as UnrestrictedResourceConsumptionTestCase — docs promise
@@ -95,12 +100,8 @@ public class UnrestrictedAccessToSensitiveFlowsTestCase implements TestCase {
         String[] words = endpoint.getPath().replaceAll("([a-z0-9])([A-Z])", "$1-$2")
                 .toLowerCase(Locale.ROOT).split("[^a-z0-9]+");
         for (String word : words) {
-            for (String pattern : WHOLE_WORD_PATTERNS) {
-                for (String ending : WORD_ENDINGS) {
-                    if (word.equals(pattern + ending)) {
-                        return true;
-                    }
-                }
+            if (WHOLE_WORD_FORMS.matcher(word).matches()) {
+                return true;
             }
         }
         return false;

@@ -375,16 +375,18 @@ jobs:
           upload-sarif: true
 ```
 
+The action runs `actions/setup-java` with Java 21, which changes `JAVA_HOME` and `PATH` for the rest of your job. If a later step needs another Java version, set it up again after this action. `upload-sarif` only works with `format: SARIF`.
+
 Inputs: `target-url`, `config-file`, `endpoints-file`, `token`, `secondary-token`, `api-key`, `format`, `output`, `fail-on`, `fail-on-findings`, `upload-sarif`, `version`, `extra-args`. Outputs: `exit-code`, `report-path`, `version`. The downloaded JAR is not checksum-verified because releases publish no checksum file, so pin the version and the action tag. Scan only systems you are authorized to test.
 
 ### Docker
 
 ```bash
-docker run --rm -v "$PWD:/work" ghcr.io/owasp/www-project-api-security-testing-framework:v2.1.0 \
+docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work" ghcr.io/owasp/www-project-api-security-testing-framework:v2.1.0 \
   -u https://api.example.com --token "$API_TOKEN" -f HTML -o report.html
 ```
 
-The image runs as a non-root user and writes reports to `/work`, so mount a directory you can write to. The image is published when a release tag is pushed.
+The image runs as a non-root user (uid 10001) and writes reports to `/work`. A bind-mounted folder keeps the host user's ownership, so without `--user "$(id -u):$(id -g)"` the scan runs but writing the report fails with "permission denied" on most machines. The image is published when a release tag is pushed.
 
 ### GitHub Actions — Scan on Every Pull Request
 

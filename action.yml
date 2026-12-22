@@ -67,7 +67,8 @@ outputs:
 runs:
   using: 'composite'
   steps:
-    - uses: actions/setup-java@v4
+    - id: java
+      uses: actions/setup-java@v4
       with:
         java-version: '21'
         distribution: 'temurin'
@@ -86,9 +87,13 @@ runs:
         ASTF_FAIL_ON: ${{ inputs.fail-on }}
         ASTF_VERSION: ${{ inputs.version }}
         ASTF_EXTRA_ARGS: ${{ inputs.extra-args }}
-      run: ${{ github.action_path }}/scripts/run-astf-action.sh
+        ASTF_JAVA_HOME: ${{ steps.java.outputs.path }}
+      # Quoted and run through bash so a work directory with spaces, a Windows backslash path or a
+      # missing executable bit cannot break it.
+      run: bash "$GITHUB_ACTION_PATH/scripts/run-astf-action.sh"
 
-    - if: ${{ always() && inputs.upload-sarif == 'true' && steps.scan.outputs.exit-code != '' && steps.scan.outputs.exit-code < 2 }}
+    - # Only a SARIF report can be uploaded; any other format makes upload-sarif fail the job.
+      if: ${{ always() && inputs.upload-sarif == 'true' && inputs.format == 'sarif' && steps.scan.outputs.exit-code != '' && steps.scan.outputs.exit-code < 2 }}
       uses: github/codeql-action/upload-sarif@v3
       with:
         sarif_file: ${{ steps.scan.outputs.report-path }}

@@ -148,7 +148,9 @@ class UnrestrictedAccessToSensitiveFlowsTestCaseTest {
     @DisplayName("The same short words as a whole path word, plural, or camelCase part are still tested (#175)")
     void testShortWordsAsWholeWordsStillSensitive() throws IOException {
         for (String path : List.of("/api/like", "/api/likes", "/api/v1/pay", "/api/pay-now", "/api/payNow",
-                "/api/votes", "/api/rate", "/api/{id}/share", "/api/items/shared", "/api/buy", "/api/payments")) {
+                "/api/votes", "/api/rate", "/api/{id}/share", "/api/items/shared", "/api/buy", "/api/payments",
+                "/api/posts/{id}/upvote", "/api/posts/{id}/downvote", "/api/ratings", "/api/rating", "/api/voting",
+                "/api/sharing", "/api/unlike", "/api/repay", "/api/prepay", "/api/buyer", "/api/dislike")) {
             org.mockito.Mockito.reset(httpClient);
             HttpResponse ok = ok();
             when(httpClient.postWithStatus(anyString(), anyMap(), anyString(), anyString()))
