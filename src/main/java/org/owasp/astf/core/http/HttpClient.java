@@ -282,10 +282,26 @@ public class HttpClient {
      */
     public HttpResponse sendWithStatusAsSecondary(String method, String url, String contentType, String body)
             throws IOException {
+        return sendWithStatusAsSecondary(method, url, contentType, body, Map.of());
+    }
+
+    /**
+     * Like {@link #sendWithStatusAsSecondary(String, String, String, String)}, plus
+     * {@code extraHeaders} (for example {@code X-User-Id} carrying the primary identity's id).
+     * Still carries no primary bearer token, API key, cookie or other primary credential.
+     *
+     * @throws IllegalStateException if no secondary identity is configured
+     */
+    public HttpResponse sendWithStatusAsSecondary(String method, String url, String contentType, String body,
+                                                   Map<String, String> extraHeaders) throws IOException {
         if (!hasSecondaryIdentity()) {
             throw new IllegalStateException("No secondary identity configured");
         }
-        Request request = buildBareRequest(method, url, contentType, body, getSecondaryAuthHeaders());
+        Map<String, String> headers = new java.util.LinkedHashMap<>(getSecondaryAuthHeaders());
+        if (extraHeaders != null) {
+            headers.putAll(extraHeaders);
+        }
+        Request request = buildBareRequest(method, url, contentType, body, headers);
         return executeRequestWithStatus(request, noAuthClient);
     }
 
