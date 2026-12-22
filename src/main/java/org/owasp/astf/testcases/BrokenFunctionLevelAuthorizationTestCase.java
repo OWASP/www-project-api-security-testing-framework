@@ -433,60 +433,32 @@ public class BrokenFunctionLevelAuthorizationTestCase implements TestCase {
                 if (getResponse == null || !getResponse.isSuccess()) {
                     continue;
                 }
-                // The state-changing request is sent without credentials first, since the
-                // finding claims no authorization was needed for it.
-                AtomicReference<HttpResponse> anonymousResponse = new AtomicReference<>();
-                AnonymousFirstProbe.Result probe = AnonymousFirstProbe.probe(httpClient, fullUrl,
-                        () -> {
-                            HttpResponse r = httpClient.sendWithStatusNoAuth(method, fullUrl, "application/json", "{}");
-                            anonymousResponse.set(r);
-                            return r;
-                        },
-                        () -> switch (method) {
-                            case "PUT"    -> httpClient.putWithStatus(fullUrl, Map.of(), "application/json", "{}");
-                            case "DELETE" -> httpClient.deleteWithStatus(fullUrl, Map.of());
-                            case "PATCH"  -> httpClient.patchWithStatus(fullUrl, Map.of(), "application/json", "{}");
-                            default       -> null;
-                        },
-                        r -> r.isSuccess() && isApiResponse(r));
-                HttpResponse testResponse = probe.response();
+                // Send the state-changing request without credentials only. Retrying with the
+                // scan's configured credentials when anonymous access is denied (401/403) would
+                // mistake normal authenticated PUT/DELETE/PATCH support for method escalation.
+                HttpResponse testResponse = httpClient.sendWithStatusNoAuth(method, fullUrl, "application/json", "{}");
 
-                HttpResponse rejected = anonymousResponse.get();
-                if (rejected != null && isMethodRejection(rejected.getStatusCode())) {
-                    rejectedMethods.put(method, rejected);
+                if (testResponse != null && isMethodRejection(testResponse.getStatusCode())) {
+                    rejectedMethods.put(method, testResponse);
                 }
 
                 if (testResponse != null
                         && testResponse.isSuccess()
                         && isApiResponse(testResponse)) {
-
-                    Finding finding = probe.anonymous()
-                            ? new Finding(
-                                    UUID.randomUUID().toString(),
-                                    "HTTP Method Escalation - " + method + " Allowed Without Authorization",
-                                    String.format("The endpoint accepted a %s request sent without any credentials. " +
-                                            "This could allow unauthorized modification or deletion of resources.",
-                                            method),
-                                    Severity.HIGH,
-                                    getId(),
-                                    endpoint.getMethod() + " " + endpoint.getPath(),
-                                    "Explicitly validate HTTP method permissions for each endpoint. Do not rely on " +
-                                    "route configuration alone. Ensure that state-changing methods (PUT, DELETE, PATCH) " +
-                                    "require appropriate authorization even when the GET counterpart is public.")
-                            : new Finding(
-                                    UUID.randomUUID().toString(),
-                                    "HTTP Method Escalation - " + method + " Allowed" + probe.suffix(),
-                                    String.format("The endpoint rejected a %s request without credentials but " +
-                                            "accepted it when sent %s. If the scanning identity is only meant to " +
-                                            "read this resource, it can also modify or delete it.",
-                                            method, probe.sentWith()),
-                                    Severity.MEDIUM,
-                                    getId(),
-                                    endpoint.getMethod() + " " + endpoint.getPath(),
-                                    "Check that state-changing methods (PUT, DELETE, PATCH) require a privilege " +
-                                    "level of their own, not only the one that allows GET.");
-                    finding.setRequestDetails(method + " " + fullUrl +
-                            (probe.anonymous() ? " (no credentials)" : " (" + probe.sentWith() + ")"));
+                    Finding finding = new Finding(
+                            UUID.randomUUID().toString(),
+                            "HTTP Method Escalation - " + method + " Allowed Without Authorization",
+                            String.format("The endpoint accepted a %s request sent without any credentials. " +
+                                    "This could allow unauthorized modification or deletion of resources.",
+                                    method),
+                            Severity.HIGH,
+                            getId(),
+                            endpoint.getMethod() + " " + endpoint.getPath(),
+                            "Explicitly validate HTTP method permissions for each endpoint. Do not rely on " +
+                            "route configuration alone. Ensure that state-changing methods (PUT, DELETE, PATCH) " +
+                            "require appropriate authorization even when the GET counterpart is public."
+                    );
+                    finding.setRequestDetails(method + " " + fullUrl + " (no credentials)");
                     finding.setResponseDetails("HTTP " + testResponse.getStatusCode());
                     findings.add(finding);
                 }
