@@ -462,6 +462,82 @@ class UnauthenticatedChecksWireTest {
         }
     }
 
+    @Test
+    @DisplayName("Header-only BOLA: GET /api/profile trusting X-User-Id is probed as the secondary identity")
+    void bolaHeaderOnlyEndpoint() throws Exception {
+        server = new MockWebServer();
+        server.setDispatcher(new Dispatcher() {
+            @Override
+            public MockResponse dispatch(RecordedRequest request) {
+                received.add(request);
+                String path = request.getPath() == null ? "" : request.getPath();
+                if (path.startsWith("/session-cookie")) {
+                    return new MockResponse().setResponseCode(200)
+                            .addHeader("Set-Cookie", "sid=primary-cookie; Path=/");
+                }
+                if (path.startsWith("/api/profile")) {
+                    if (request.getHeader("Authorization") == null) {
+                        return json(401, "{\"error\":\"unauthorized\"}");
+                    }
+                    if ("42".equals(request.getHeader("X-User-Id"))
+                            || "Bearer primary-token".equals(request.getHeader("Authorization"))) {
+                        return json(200, "{\"user_id\":42,\"theme\":\"dark\"}");
+                    }
+                    return json(200, "{\"user_id\":43,\"theme\":\"light\"}");
+                }
+                return notFound();
+            }
+        });
+        server.start();
+        ScanConfig config = credentialedConfig(server.url("/").toString());
+        config.setSecondaryBearerToken("secondary-token");
+        HttpClient client = new HttpClient(config);
+        client.getWithStatus(server.url("/session-cookie").toString(), Map.of());
+        received.clear();
+
+        List<Finding> findings = new BrokenObjectLevelAuthorizationTestCase()
+                .execute(endpoint("/api/profile", "GET", null, true), client);
+
+        assertTrue(findings.stream().anyMatch(f -> f.getTitle().contains("via header X-User-Id")
+                        && f.getSeverity() == Severity.CRITICAL),
+                titles(findings));
+        List<RecordedRequest> headerProbes = received.stream()
+                .filter(r -> "Bearer secondary-token".equals(r.getHeader("Authorization"))
+                        && "42".equals(r.getHeader("X-User-Id")))
+                .toList();
+        assertFalse(headerProbes.isEmpty(), "secondary header probe must have been sent");
+        for (RecordedRequest r : headerProbes) {
+            assertNull(r.getHeader("X-API-Key"), "primary API key rode along on the header probe");
+            assertNull(r.getHeader("Cookie"), "primary cookie rode along on the header probe");
+        }
+    }
+
+    @Test
+    @DisplayName("Authenticated endpoint with no identifiers sends no header BOLA probe")
+    void bolaNoIdentifiersSkipsHeaderProbe() throws Exception {
+        HttpClient client = startWithSecondary();
+        server.setDispatcher(new Dispatcher() {
+            @Override
+            public MockResponse dispatch(RecordedRequest request) {
+                received.add(request);
+                String path = request.getPath() == null ? "" : request.getPath();
+                if (path.startsWith("/api/health")) {
+                    return request.getHeader("Authorization") == null
+                            ? json(401, "{\"error\":\"unauthorized\"}")
+                            : json(200, "{\"status\":\"ok\"}");
+                }
+                return notFound();
+            }
+        });
+        received.clear();
+
+        new BrokenObjectLevelAuthorizationTestCase()
+                .execute(endpoint("/api/health", "GET", null, true), client);
+
+        assertTrue(received.stream().noneMatch(r -> r.getHeader("X-User-Id") != null),
+                "no identity header probe when the primary response has no identifiers");
+    }
+
     private HttpClient startWithSecondary() throws Exception {
         server = new MockWebServer();
         server.setDispatcher(new Dispatcher() {

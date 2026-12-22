@@ -569,7 +569,6 @@ class BrokenObjectLevelAuthorizationTestCaseTest {
     @Test
     @DisplayName("Header X-User-Id set to the primary's id on a query endpoint: CRITICAL")
     void testHeaderIdentifierCrossUser() throws IOException {
-        // Needs a query identifier so the outside-path check runs (path-only endpoints return early).
         EndpointInfo endpoint = new EndpointInfo("/api/me/settings?user_id=42", "GET");
         endpoint.setBaseUrl("https://example.com");
         when(httpClient.hasSecondaryIdentity()).thenReturn(true);
@@ -612,14 +611,54 @@ class BrokenObjectLevelAuthorizationTestCaseTest {
     }
 
     @Test
-    @DisplayName("Path-only authenticated endpoint does not send an outside-path primary GET")
-    void testPathOnlySkipsOutsidePathProbe() throws IOException {
+    @DisplayName("Header-only endpoint GET /api/profile trusting X-User-Id is tested")
+    void testHeaderOnlyEndpointIsProbed() throws IOException {
+        EndpointInfo endpoint = new EndpointInfo("/api/profile", "GET");
+        endpoint.setBaseUrl("https://example.com");
+        when(httpClient.hasSecondaryIdentity()).thenReturn(true);
+        String primaryObject = "{\"user_id\":42,\"theme\":\"dark\"}";
+        when(httpClient.getWithStatus(anyString(), eq(Map.of())))
+                .thenReturn(new HttpResponse(200, primaryObject, Map.of()));
+        when(httpClient.sendWithStatusAsSecondary(eq("GET"), anyString(), nullable(String.class), nullable(String.class)))
+                .thenReturn(new HttpResponse(403, "{}", Map.of()));
+        when(httpClient.sendWithStatusAsSecondary(eq("GET"), anyString(), nullable(String.class), nullable(String.class), eq(Map.of())))
+                .thenReturn(new HttpResponse(200, "{\"user_id\":43,\"theme\":\"light\"}", Map.of()));
+        when(httpClient.sendWithStatusAsSecondary(eq("GET"), anyString(), nullable(String.class), nullable(String.class),
+                argThat(h -> h != null && "42".equals(h.get("X-User-Id")))))
+                .thenReturn(new HttpResponse(200, primaryObject, Map.of()));
+        when(httpClient.getWithStatusNoAuth(anyString())).thenReturn(new HttpResponse(401, "{}", Map.of()));
+
+        List<Finding> findings = testCase.execute(endpoint, httpClient);
+
+        assertTrue(confirmedVia(findings, "header X-User-Id"));
+    }
+
+    @Test
+    @DisplayName("Path-identified endpoint does not send an outside-path header probe")
+    void testPathIdentifiedSkipsOutsidePathHeaderProbe() throws IOException {
         EndpointInfo endpoint = new EndpointInfo("/api/users/5", "GET");
         endpoint.setBaseUrl("https://example.com");
         when(httpClient.hasSecondaryIdentity()).thenReturn(true);
-        // Path-based cross-user still runs; stub enough for it not to NPE.
         when(httpClient.getWithStatus(anyString(), anyMap()))
                 .thenReturn(new HttpResponse(200, "{\"id\":5}", Map.of()));
+        when(httpClient.sendWithStatusAsSecondary(anyString(), anyString(), nullable(String.class), nullable(String.class)))
+                .thenReturn(new HttpResponse(403, "{}", Map.of()));
+        when(httpClient.getWithStatusNoAuth(anyString())).thenReturn(new HttpResponse(401, "{}", Map.of()));
+
+        testCase.execute(endpoint, httpClient);
+
+        verify(httpClient, never()).sendWithStatusAsSecondary(anyString(), anyString(), nullable(String.class),
+                nullable(String.class), argThat(h -> h != null && h.containsKey("X-User-Id")));
+    }
+
+    @Test
+    @DisplayName("Endpoint with no query, body or response identifiers sends no header probe")
+    void testNoIdentifiersSkipsHeaderProbe() throws IOException {
+        EndpointInfo endpoint = new EndpointInfo("/api/health", "GET");
+        endpoint.setBaseUrl("https://example.com");
+        when(httpClient.hasSecondaryIdentity()).thenReturn(true);
+        when(httpClient.getWithStatus(anyString(), anyMap()))
+                .thenReturn(new HttpResponse(200, "{\"status\":\"ok\"}", Map.of()));
         when(httpClient.sendWithStatusAsSecondary(anyString(), anyString(), nullable(String.class), nullable(String.class)))
                 .thenReturn(new HttpResponse(403, "{}", Map.of()));
         when(httpClient.getWithStatusNoAuth(anyString())).thenReturn(new HttpResponse(401, "{}", Map.of()));

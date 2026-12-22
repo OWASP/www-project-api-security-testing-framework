@@ -410,9 +410,13 @@ public class BrokenObjectLevelAuthorizationTestCase implements TestCase {
             boolean hasQueryIds = queryParams.stream().anyMatch(p -> isIdentifierName(decode(p[0])));
             ObjectNode body = identifierBody(target);
             boolean hasBodyIds = body != null && hasIdentifierField(body);
-            // Path-only endpoints have nothing to swap here; skip before the primary GET so we do
-            // not add an extra request on every authenticated endpoint (wire-test parity).
-            if (!hasQueryIds && !hasBodyIds) {
+            boolean pathHasObjectId = NUMERIC_ID_PATTERN.matcher(target.getPath()).find()
+                    || UUID_PATTERN.matcher(target.getPath()).find()
+                    || target.isResolvedFromTemplate();
+            // Path-identified objects are already covered by the path BOLA checks. Endpoints
+            // with no path ID (GET /api/profile) still need a primary GET so a header such as
+            // X-User-Id can be swapped from the response.
+            if (!hasQueryIds && !hasBodyIds && pathHasObjectId) {
                 return findings;
             }
 
@@ -426,6 +430,11 @@ public class BrokenObjectLevelAuthorizationTestCase implements TestCase {
                 return findings;
             }
             Map<String, JsonNode> primaryIds = collectIdentifiers(primary.getBody());
+            boolean hasHeaderIds = IDENTIFIER_HEADERS.stream()
+                    .anyMatch(header -> primaryValueFor(header, primaryIds) != null);
+            if (!hasQueryIds && !hasBodyIds && !hasHeaderIds) {
+                return findings;
+            }
             if (primaryIds.isEmpty()) {
                 return findings;
             }
