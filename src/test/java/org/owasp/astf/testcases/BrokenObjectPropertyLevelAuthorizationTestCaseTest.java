@@ -385,16 +385,21 @@ class BrokenObjectPropertyLevelAuthorizationTestCaseTest {
                 .thenAnswer(inv -> {
                     String url = inv.getArgument(0);
                     String body = inv.getArgument(3);
-                    if (url.contains("/login")) {
-                        return ok("{\"auth_token\":\"tok-alice\"}");
-                    }
                     // register: accept but do not echo privileges (VAmPI-shaped)
                     if (body.contains("\"username\"") && body.contains("\"password\"")) {
                         return ok("{\"message\":\"Successfully registered\"}");
                     }
                     return new HttpResponse(400, "{\"error\":\"bad\"}", Map.of());
                 });
-        when(httpClient.getWithStatus(anyString(), anyMap()))
+        when(httpClient.postWithStatusNoAuth(anyString(), anyString(), anyString()))
+                .thenAnswer(inv -> {
+                    String url = inv.getArgument(0);
+                    if (url.contains("/login")) {
+                        return ok("{\"auth_token\":\"tok-alice\"}");
+                    }
+                    return unauthorized();
+                });
+        when(httpClient.getWithStatusNoAuth(anyString(), anyMap()))
                 .thenAnswer(inv -> {
                     String url = inv.getArgument(0);
                     Map<String, String> headers = inv.getArgument(1);
@@ -405,6 +410,9 @@ class BrokenObjectPropertyLevelAuthorizationTestCaseTest {
                     }
                     return unauthorized();
                 });
+        // A credentialed GET would return the scanner profile; the check must not use it.
+        when(httpClient.getWithStatus(anyString(), anyMap()))
+                .thenReturn(ok("{\"username\":\"scanner\",\"admin\":true}"));
 
         List<Finding> findings = testCase.execute(endpoint, httpClient);
 
@@ -459,15 +467,13 @@ class BrokenObjectPropertyLevelAuthorizationTestCaseTest {
         endpoint.setBaseUrl("https://api.example.com");
 
         when(httpClient.postWithStatus(anyString(), anyMap(), anyString(), anyString()))
-                .thenAnswer(inv -> {
-                    String url = inv.getArgument(0);
-                    if (url.contains("/login")) {
-                        return ok("{\"message\":\"ok\"}"); // success but no token field
-                    }
-                    return ok("{\"message\":\"Successfully registered\"}");
-                });
-        // If profile GETs were wrongly sent with empty headers, getWithStatus would use the scan token.
+                .thenReturn(ok("{\"message\":\"Successfully registered\"}"));
+        when(httpClient.postWithStatusNoAuth(anyString(), anyString(), anyString()))
+                .thenReturn(ok("{\"message\":\"ok\"}")); // success but no token field
+        // If profile GETs were wrongly sent with the scan identity, they would confirm.
         when(httpClient.getWithStatus(anyString(), anyMap()))
+                .thenReturn(ok("{\"username\":\"scanner\",\"admin\":true}"));
+        when(httpClient.getWithStatusNoAuth(anyString(), anyMap()))
                 .thenReturn(ok("{\"username\":\"scanner\",\"admin\":true}"));
 
         List<Finding> findings = testCase.execute(endpoint, httpClient);
@@ -491,9 +497,11 @@ class BrokenObjectPropertyLevelAuthorizationTestCaseTest {
         bob.setBaseUrl("https://api.example.com");
 
         when(httpClient.postWithStatus(anyString(), anyMap(), anyString(), anyString()))
+                .thenReturn(ok("{\"message\":\"Successfully registered\"}"));
+        when(httpClient.postWithStatusNoAuth(anyString(), anyString(), anyString()))
                 .thenAnswer(inv -> {
                     String url = inv.getArgument(0);
-                    String body = inv.getArgument(3);
+                    String body = inv.getArgument(2);
                     if (url.contains("/login")) {
                         if (body.contains("\"username\":\"alice\"") && body.contains("AlicePass1!")) {
                             return ok("{\"auth_token\":\"tok-alice\"}");
@@ -503,9 +511,9 @@ class BrokenObjectPropertyLevelAuthorizationTestCaseTest {
                         }
                         return unauthorized();
                     }
-                    return ok("{\"message\":\"Successfully registered\"}");
+                    return unauthorized();
                 });
-        when(httpClient.getWithStatus(anyString(), anyMap()))
+        when(httpClient.getWithStatusNoAuth(anyString(), anyMap()))
                 .thenAnswer(inv -> {
                     String url = inv.getArgument(0);
                     Map<String, String> headers = inv.getArgument(1);
@@ -539,5 +547,62 @@ class BrokenObjectPropertyLevelAuthorizationTestCaseTest {
         } finally {
             pool.shutdownNow();
         }
+    }
+
+    @Test
+    @DisplayName("Profile read-back uses the probe token only, not the scan API key or cookies")
+    void profileReadBackUsesProbeTokenOnly() throws IOException {
+        EndpointInfo endpoint = new EndpointInfo("/users/v1/register", "POST", "application/json",
+                "{\"username\":\"alice\",\"password\":\"s3cret\"}", true);
+        endpoint.setBaseUrl("https://api.example.com");
+
+        when(httpClient.postWithStatus(anyString(), anyMap(), anyString(), anyString()))
+                .thenReturn(ok("{\"message\":\"Successfully registered\"}"));
+        when(httpClient.postWithStatusNoAuth(anyString(), anyString(), anyString()))
+                .thenReturn(ok("{\"auth_token\":\"tok-alice\"}"));
+        when(httpClient.getWithStatus(anyString(), anyMap()))
+                .thenReturn(ok("{\"username\":\"scanner\",\"admin\":true}"));
+        when(httpClient.getWithStatusNoAuth(anyString(), anyMap()))
+                .thenAnswer(inv -> {
+                    Map<String, String> headers = inv.getArgument(1);
+                    if (headers != null && "Bearer tok-alice".equals(headers.get("Authorization"))) {
+                        return ok("{\"username\":\"alice\",\"admin\":true}");
+                    }
+                    return unauthorized();
+                });
+
+        List<Finding> findings = testCase.execute(endpoint, httpClient);
+
+        assertTrue(findings.stream().anyMatch(f ->
+                        f.getTitle().contains("confirmed on read-back")
+                                && f.getSeverity() == Severity.HIGH),
+                "Expected HIGH from the probe identity's profile, got: "
+                        + findings.stream().map(Finding::getTitle).toList());
+        org.mockito.Mockito.verify(httpClient, org.mockito.Mockito.atLeastOnce())
+                .getWithStatusNoAuth(anyString(), argThat(h -> h != null
+                        && "Bearer tok-alice".equals(h.get("Authorization"))));
+    }
+
+    @Test
+    @DisplayName("Short probe username does not match as a substring of another word")
+    void shortUsernameDoesNotSubstringMatch() throws IOException {
+        EndpointInfo endpoint = new EndpointInfo("/users/v1/register", "POST", "application/json",
+                "{\"username\":\"test\",\"password\":\"s3cret\"}", true);
+        endpoint.setBaseUrl("https://api.example.com");
+
+        when(httpClient.postWithStatus(anyString(), anyMap(), anyString(), anyString()))
+                .thenReturn(ok("{\"message\":\"Successfully registered\"}"));
+        when(httpClient.postWithStatusNoAuth(anyString(), anyString(), anyString()))
+                .thenReturn(ok("{\"auth_token\":\"tok-test\"}"));
+        when(httpClient.getWithStatusNoAuth(anyString(), anyMap()))
+                .thenReturn(ok("{\"username\":\"latest\",\"admin\":true,\"note\":\"attest\"}"));
+
+        List<Finding> findings = testCase.execute(endpoint, httpClient);
+
+        assertTrue(findings.stream().noneMatch(f ->
+                        f.getTitle().contains("confirmed on read-back")
+                                && f.getSeverity() == Severity.HIGH),
+                "username 'test' must not match 'latest'/'attest', got: "
+                        + findings.stream().map(Finding::getTitle).toList());
     }
 }

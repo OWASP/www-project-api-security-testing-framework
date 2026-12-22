@@ -334,13 +334,15 @@ public class BrokenObjectPropertyLevelAuthorizationTestCase implements TestCase 
                 objectMapper.writeValueAsString(username),
                 objectMapper.writeValueAsString(probeCreds.password()));
         attempts.add("POST login " + loginUrl);
-        HttpResponse login = httpClient.postWithStatus(loginUrl, Map.of(), "application/json", loginBody);
+        // Bare request: the scan's API key, cookies and custom headers must not authenticate
+        // this login as the scanner, or the later profile read would describe the wrong account.
+        HttpResponse login = httpClient.postWithStatusNoAuth(loginUrl, "application/json", loginBody);
         String token = null;
         if (login != null && login.isSuccess()) {
             token = extractAuthToken(login.getBody());
         }
-        // Without a login token, getWithStatus would fall back to the scan's own credentials and
-        // could read the scanner's profile (false HIGH when that account is privileged).
+        // Without a login token, a credentialed GET would fall back to the scan's own identity
+        // and could read the scanner's profile (false HIGH when that account is privileged).
         if (token == null || token.isBlank()) {
             attempts.add("login failed (no token); skipping profile GETs");
             return ReadBackResult.miss(attempts);
@@ -356,7 +358,9 @@ public class BrokenObjectPropertyLevelAuthorizationTestCase implements TestCase 
                 "/me")) {
             String url = base + path;
             attempts.add("GET " + url);
-            HttpResponse got = httpClient.getWithStatus(url, authHeaders);
+            // Bare GET plus the probe token only, so a cookie- or API-key-first target cannot
+            // answer with the scanner's own profile.
+            HttpResponse got = httpClient.getWithStatusNoAuth(url, authHeaders);
             if (got != null
                     && containsPrivilegedValue(got.getBody(), payload)
                     && bodyMentionsUsername(got.getBody(), username)) {
@@ -366,28 +370,86 @@ public class BrokenObjectPropertyLevelAuthorizationTestCase implements TestCase 
         return ReadBackResult.miss(attempts);
     }
 
-    /** True when the read-back body names the probe account, not some other (e.g. scan) identity. */
+    /**
+     * True when the read-back body names the probe account, not some other (e.g. scan) identity.
+     * Prefers a JSON identity field ({@code username}, {@code user}, {@code name}, {@code login}),
+     * including nested objects. Falls back to a whole-token match so a short name such as
+     * {@code test} does not hit unrelated words like {@code latest}.
+     */
     private boolean bodyMentionsUsername(String body, String username) {
         if (body == null || username == null || username.isBlank()) {
             return false;
         }
         try {
             JsonNode node = objectMapper.readTree(body);
-            if (node != null && node.isObject()) {
-                for (String key : List.of("username", "user", "name", "login")) {
-                    JsonNode child = node.get(key);
-                    if (child != null && child.isTextual()
-                            && username.equalsIgnoreCase(child.asText())) {
-                        return true;
-                    }
-                }
+            Boolean jsonHit = jsonMentionsUsername(node, username);
+            if (jsonHit != null) {
+                return jsonHit;
             }
         } catch (Exception ignored) {
-            // fall through to substring check
+            // not JSON; fall through to a whole-token match
         }
-        String lower = body.toLowerCase(Locale.ROOT);
-        String needle = username.toLowerCase(Locale.ROOT);
-        return lower.contains(needle);
+        return wholeTokenMatch(body, username);
+    }
+
+    /**
+     * @return {@code true} if an identity field equals {@code username}, {@code false} if identity
+     *         fields were present but none matched, {@code null} if the JSON names no identity
+     */
+    private Boolean jsonMentionsUsername(JsonNode node, String username) {
+        if (node == null || node.isNull() || node.isMissingNode()) {
+            return null;
+        }
+        if (node.isArray()) {
+            Boolean sawIdentity = null;
+            for (JsonNode child : node) {
+                Boolean hit = jsonMentionsUsername(child, username);
+                if (Boolean.TRUE.equals(hit)) {
+                    return true;
+                }
+                if (hit != null) {
+                    sawIdentity = false;
+                }
+            }
+            return sawIdentity;
+        }
+        if (!node.isObject()) {
+            return null;
+        }
+        boolean sawIdentityField = false;
+        var fields = node.fields();
+        while (fields.hasNext()) {
+            var field = fields.next();
+            JsonNode value = field.getValue();
+            if (isUsernameField(field.getKey()) && value != null && value.isValueNode() && !value.isNull()) {
+                sawIdentityField = true;
+                if (username.equalsIgnoreCase(value.asText())) {
+                    return true;
+                }
+            }
+            Boolean nested = jsonMentionsUsername(value, username);
+            if (Boolean.TRUE.equals(nested)) {
+                return true;
+            }
+            if (nested != null) {
+                sawIdentityField = true;
+            }
+        }
+        return sawIdentityField ? Boolean.FALSE : null;
+    }
+
+    private static boolean isUsernameField(String key) {
+        if (key == null) {
+            return false;
+        }
+        String normalized = key.toLowerCase(Locale.ROOT).replace("-", "").replace("_", "");
+        return normalized.equals("username") || normalized.equals("user")
+                || normalized.equals("name") || normalized.equals("login");
+    }
+
+    private static boolean wholeTokenMatch(String body, String username) {
+        Pattern token = Pattern.compile("(?i)(?<![A-Za-z0-9_])" + Pattern.quote(username) + "(?![A-Za-z0-9_])");
+        return token.matcher(body).find();
     }
 
 
