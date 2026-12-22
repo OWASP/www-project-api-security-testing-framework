@@ -139,7 +139,7 @@ public class BrokenFunctionLevelAuthorizationTestCase implements TestCase {
 
         String url = endpoint.getFullUrl();
         try {
-            HttpResponse admin = httpClient.getWithStatus(url, httpClient.getAdminAuthHeaders());
+            HttpResponse admin = httpClient.sendWithStatusAsAdmin("GET", url, null, null);
             if (admin == null || !admin.isSuccess() || admin.getBody().isBlank()) {
                 return findings;
             }

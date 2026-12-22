@@ -494,11 +494,9 @@ class BrokenFunctionLevelAuthorizationTestCaseTest {
 
     private void stubRoleMatrix(HttpResponse admin, HttpResponse user, HttpResponse anon) throws IOException {
         when(httpClient.getConfiguredAdminToken()).thenReturn("admin-secret");
-        when(httpClient.getAdminAuthHeaders()).thenReturn(Map.of("Authorization", "Bearer admin-secret"));
-        when(httpClient.getWithStatus(anyString(), anyMap())).thenAnswer(inv -> {
-            Map<String, String> headers = inv.getArgument(1);
-            return headers.containsKey("Authorization") ? admin : user;
-        });
+        when(httpClient.sendWithStatusAsAdmin(eq("GET"), anyString(), nullable(String.class), nullable(String.class)))
+                .thenReturn(admin);
+        when(httpClient.getWithStatus(anyString(), anyMap())).thenReturn(user);
         when(httpClient.getWithStatusNoAuth(anyString())).thenReturn(anon);
     }
 

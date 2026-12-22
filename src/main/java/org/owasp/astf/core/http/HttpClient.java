@@ -436,9 +436,9 @@ public class HttpClient {
 
     /**
      * Returns headers carrying the scan's admin identity, if one was configured via
-     * {@code --admin-token}. Passed as the per-request header override on the {@code *WithStatus}
-     * methods, so it replaces the primary identity's Authorization header for that one request
-     * only (see {@link #getSecondaryAuthHeaders()}).
+     * {@code --admin-token}. Prefer {@link #sendWithStatusAsAdmin} over passing this map to a
+     * normal request: a header override only replaces {@code Authorization}, so the primary
+     * API key, cookies and custom headers would still ride along.
      *
      * @return A map with an Authorization header for the admin identity, or an empty map if no
      *         admin token was configured (in which case role-matrix checks should skip)
@@ -449,6 +449,29 @@ public class HttpClient {
             return Map.of();
         }
         return Map.of("Authorization", "Bearer " + adminToken);
+    }
+
+    /** @return true if an admin identity was configured via {@code --admin-token} */
+    public boolean hasAdminIdentity() {
+        String adminToken = config.getAdminToken();
+        return adminToken != null && !adminToken.isEmpty();
+    }
+
+    /**
+     * Sends a request as the admin identity only. Like {@link #sendWithStatusAsSecondary}, this
+     * leaves off everything that belongs to the primary identity: the configured API key, every
+     * custom header except the protocol headers, cookies and the Basic Auth retry. Used by the
+     * role-matrix check so a 2xx can only be explained by the admin token.
+     *
+     * @throws IllegalStateException if no admin identity is configured
+     */
+    public HttpResponse sendWithStatusAsAdmin(String method, String url, String contentType, String body)
+            throws IOException {
+        if (!hasAdminIdentity()) {
+            throw new IllegalStateException("No admin identity configured");
+        }
+        Request request = buildBareRequest(method, url, contentType, body, getAdminAuthHeaders());
+        return executeRequestWithStatus(request, noAuthClient);
     }
 
     /**

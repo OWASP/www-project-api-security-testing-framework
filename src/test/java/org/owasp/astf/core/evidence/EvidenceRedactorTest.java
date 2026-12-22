@@ -19,6 +19,7 @@ class EvidenceRedactorTest {
 
     private static final String TOKEN = "eyJhbGciOiJIUzI1NiJ9.primary.signature";
     private static final String SECONDARY = "secondary/token+value";
+    private static final String ADMIN = "admin-token-value-99";
     private static final String API_KEY = "ak_live_0123456789";
     private static final String PASSWORD = "s3cret-Pa55";
     private static final String GATEWAY_KEY = "gw-key-abcdef";
@@ -28,6 +29,7 @@ class EvidenceRedactorTest {
         config.setTargetUrl("https://api.example.com");
         config.setBearerToken(TOKEN);
         config.setSecondaryBearerToken(SECONDARY);
+        config.setAdminToken(ADMIN);
         config.setApiKey(API_KEY);
         config.setApiKeyHeader("X-API-Key");
         config.addHeader("X-API-Key", API_KEY);
@@ -142,11 +144,11 @@ class EvidenceRedactorTest {
     void configuredSecretsAnywhere() {
         EvidenceRedactor redactor = new EvidenceRedactor(config());
         String basic = Base64.getEncoder().encodeToString(("alice:" + PASSWORD).getBytes(StandardCharsets.ISO_8859_1));
-        String body = "echo " + TOKEN + " " + SECONDARY + " " + GATEWAY_KEY + " basic=" + basic
+        String body = "echo " + TOKEN + " " + SECONDARY + " " + ADMIN + " " + GATEWAY_KEY + " basic=" + basic
                 + " query=secondary%2Ftoken%2Bvalue";
         String result = new String(redactor.redactBody(text(body, "text/plain")).bytes(), StandardCharsets.UTF_8);
 
-        assertEquals("echo [REDACTED] [REDACTED] [REDACTED] basic=[REDACTED] query=[REDACTED]", result);
+        assertEquals("echo [REDACTED] [REDACTED] [REDACTED] [REDACTED] basic=[REDACTED] query=[REDACTED]", result);
 
         List<Exchange.Header> headers = redactor.redactHeaders(List.of(header("X-Echo", "token " + TOKEN)));
         assertEquals("token [REDACTED]", value(headers, "X-Echo"));

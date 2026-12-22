@@ -81,6 +81,7 @@ class HttpClientCredentialIsolationTest {
         config.addHeader("User-Agent", "astf-test-agent");
         config.addHeader("Accept-Language", "de-DE");
         config.setSecondaryBearerToken("secondary-token");
+        config.setAdminToken("admin-token");
         return new HttpClient(config);
     }
 
@@ -162,6 +163,27 @@ class HttpClientCredentialIsolationTest {
             assertNoIdentityHeaders(r);
             assertProtocolHeadersKept(r);
         }
+    }
+
+    @Test
+    @DisplayName("Admin-identity requests carry the admin token and nothing of the primary identity")
+    void adminRequestsCarryOnlyAdminToken() throws Exception {
+        startServer();
+        HttpClient client = credentialedClient(server.url("/").toString());
+        captureSessionCookie(client);
+        String url = server.url("/api/admin/users").toString();
+
+        assertTrue(client.hasAdminIdentity());
+        client.sendWithStatusAsAdmin("GET", url, null, null);
+
+        assertEquals(1, received.size());
+        RecordedRequest r = received.get(0);
+        assertEquals("Bearer admin-token", r.getHeader("Authorization"), r.getRequestLine());
+        assertNull(r.getHeader("X-API-Key"), "primary API key must not ride along: " + r.getRequestLine());
+        assertNull(r.getHeader("X-Session-Token"), "primary custom credential must not ride along");
+        assertNull(r.getHeader("Cookie"), "primary cookies must not ride along");
+        assertNoIdentityHeaders(r);
+        assertProtocolHeadersKept(r);
     }
 
     @Test
