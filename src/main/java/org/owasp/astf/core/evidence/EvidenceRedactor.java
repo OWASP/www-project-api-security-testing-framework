@@ -89,6 +89,7 @@ final class EvidenceRedactor {
 
         secretValues.add(config.getBearerToken());
         secretValues.add(config.getSecondaryBearerToken());
+        secretValues.add(config.getAdminToken());
         secretValues.add(config.getApiKey());
         secretValues.add(config.getBasicAuthPassword());
         secretValues.add(config.getProxyPassword());

@@ -104,6 +104,103 @@ class BrokenFunctionLevelAuthorizationTestCaseTest {
     }
 
     @Test
+    @DisplayName("Should NOT flag method escalation when anonymous PUT returns 401 even if authenticated PUT returns 200 (issue #223)")
+    void testNoMethodEscalationWhenAnonymous401AndAuthenticated200() throws IOException {
+        EndpointInfo endpoint = new EndpointInfo("/api/products/1", "GET");
+        endpoint.setBaseUrl("https://example.com");
+
+        when(httpClient.getWithStatus(anyString(), anyMap()))
+                .thenReturn(new HttpResponse(404, "{}", Map.of()));
+        when(httpClient.getWithStatus(eq("https://example.com/api/products/1"), anyMap()))
+                .thenReturn(new HttpResponse(200, "{\"id\":1}", Map.of("Content-Type", List.of("application/json"))));
+        when(httpClient.getWithStatusNoAuth(anyString()))
+                .thenReturn(new HttpResponse(404, "{}", Map.of()));
+
+        when(httpClient.sendWithStatusNoAuth(anyString(), anyString(), any(), any()))
+                .thenAnswer(inv -> "POST".equals(inv.getArgument(0))
+                        ? new HttpResponse(405, "{\"error\":\"method not allowed\"}", Map.of())
+                        : new HttpResponse(401, "{\"error\":\"unauthorized\"}", Map.of()));
+        when(httpClient.sendWithStatusNoAuth(eq("POST"), anyString(), any(), any(), anyMap()))
+                .thenReturn(new HttpResponse(405, "{\"error\":\"method not allowed\"}", Map.of()));
+
+        // Authenticated calls would succeed if retried, but must not be used to report method escalation.
+        when(httpClient.putWithStatus(anyString(), anyMap(), anyString(), anyString()))
+                .thenReturn(new HttpResponse(200, "{\"id\":1}", Map.of("Content-Type", List.of("application/json"))));
+        when(httpClient.deleteWithStatus(anyString(), anyMap()))
+                .thenReturn(new HttpResponse(200, "{}", Map.of()));
+        when(httpClient.patchWithStatus(anyString(), anyMap(), anyString(), anyString()))
+                .thenReturn(new HttpResponse(200, "{}", Map.of()));
+
+        List<Finding> findings = testCase.execute(endpoint, httpClient);
+
+        assertTrue(findings.stream().noneMatch(f -> f.getTitle().contains("Method Escalation")),
+                "Authenticated PUT/DELETE/PATCH succeeding after anonymous 401 must not trigger method escalation");
+        verify(httpClient, never()).putWithStatus(anyString(), anyMap(), anyString(), anyString());
+        verify(httpClient, never()).deleteWithStatus(anyString(), anyMap());
+        verify(httpClient, never()).patchWithStatus(anyString(), anyMap(), anyString(), anyString());
+    }
+
+    @Test
+    @DisplayName("Should NOT flag method escalation when anonymous PUT returns 403 even if authenticated PUT returns 200 (issue #223)")
+    void testNoMethodEscalationWhenAnonymous403AndAuthenticated200() throws IOException {
+        EndpointInfo endpoint = new EndpointInfo("/api/products/1", "GET");
+        endpoint.setBaseUrl("https://example.com");
+
+        when(httpClient.getWithStatus(anyString(), anyMap()))
+                .thenReturn(new HttpResponse(404, "{}", Map.of()));
+        when(httpClient.getWithStatus(eq("https://example.com/api/products/1"), anyMap()))
+                .thenReturn(new HttpResponse(200, "{\"id\":1}", Map.of("Content-Type", List.of("application/json"))));
+        when(httpClient.getWithStatusNoAuth(anyString()))
+                .thenReturn(new HttpResponse(404, "{}", Map.of()));
+
+        when(httpClient.sendWithStatusNoAuth(anyString(), anyString(), any(), any()))
+                .thenAnswer(inv -> {
+                    String method = inv.getArgument(0);
+                    if ("PUT".equals(method)) {
+                        return new HttpResponse(403, "{\"error\":\"forbidden\"}", Map.of());
+                    }
+                    return new HttpResponse(405, "{\"error\":\"method not allowed\"}", Map.of());
+                });
+        when(httpClient.sendWithStatusNoAuth(eq("POST"), anyString(), any(), any(), anyMap()))
+                .thenReturn(new HttpResponse(405, "{\"error\":\"method not allowed\"}", Map.of()));
+        when(httpClient.putWithStatus(anyString(), anyMap(), anyString(), anyString()))
+                .thenReturn(new HttpResponse(200, "{\"id\":1}", Map.of("Content-Type", List.of("application/json"))));
+
+        List<Finding> findings = testCase.execute(endpoint, httpClient);
+
+        assertTrue(findings.stream().noneMatch(f -> f.getTitle().contains("Method Escalation")),
+                "Authenticated PUT succeeding after anonymous 403 must not trigger method escalation");
+        verify(httpClient, never()).putWithStatus(anyString(), anyMap(), anyString(), anyString());
+    }
+
+    @Test
+    @DisplayName("Should still report HIGH finding when anonymous PUT itself succeeds")
+    void testAnonymousPutAllowedStillReportedHigh() throws IOException {
+        EndpointInfo endpoint = new EndpointInfo("/api/products/1", "GET");
+        endpoint.setBaseUrl("https://example.com");
+
+        when(httpClient.getWithStatus(anyString(), anyMap()))
+                .thenReturn(new HttpResponse(404, "{}", Map.of()));
+        when(httpClient.getWithStatus(eq("https://example.com/api/products/1"), anyMap()))
+                .thenReturn(new HttpResponse(200, "{\"id\":1}", Map.of("Content-Type", List.of("application/json"))));
+        when(httpClient.getWithStatusNoAuth(anyString()))
+                .thenReturn(new HttpResponse(404, "{}", Map.of()));
+        when(httpClient.sendWithStatusNoAuth(anyString(), anyString(), any(), any()))
+                .thenAnswer(inv -> "PUT".equals(inv.getArgument(0))
+                        ? new HttpResponse(200, "{\"id\":1}", Map.of("Content-Type", List.of("application/json")))
+                        : new HttpResponse(405, "{\"error\":\"method not allowed\"}", Map.of()));
+
+        List<Finding> findings = testCase.execute(endpoint, httpClient);
+
+        List<Finding> escalation = findings.stream()
+                .filter(f -> f.getTitle().contains("Method Escalation"))
+                .toList();
+        assertEquals(1, escalation.size());
+        assertEquals("HTTP Method Escalation - PUT Allowed Without Authorization", escalation.get(0).getTitle());
+        assertEquals(Severity.HIGH, escalation.get(0).getSeverity());
+    }
+
+    @Test
     @DisplayName("Should NOT flag method escalation when responses are an SPA/reverse-proxy HTML fallback (regression)")
     void testNoMethodEscalationOnHtmlFallback() throws IOException {
         EndpointInfo endpoint = new EndpointInfo("/api/users", "GET");
@@ -481,5 +578,109 @@ class BrokenFunctionLevelAuthorizationTestCaseTest {
     void testPathBypassVariants() {
         assertEquals(List.of("//admin", "/admin/", "/admin;/", "/admin..;/", "/%61dmin", "/ADMIN", "/admin%20"),
                 BrokenFunctionLevelAuthorizationTestCase.pathBypassVariants("/admin"));
+    }
+
+    private static final Map<String, List<String>> JSON_HEADERS = Map.of("Content-Type", List.of("application/json"));
+    private static final String ROLE_MATRIX_TITLE_PREFIX = "Function-Level Authorization";
+
+    private EndpointInfo roleMatrixEndpoint() {
+        EndpointInfo endpoint = new EndpointInfo("/api/admin/users", "GET");
+        endpoint.setBaseUrl("https://example.com");
+        return endpoint;
+    }
+
+    private void stubRoleMatrix(HttpResponse admin, HttpResponse user, HttpResponse anon) throws IOException {
+        when(httpClient.getConfiguredAdminToken()).thenReturn("admin-secret");
+        when(httpClient.sendWithStatusAsAdmin(eq("GET"), anyString(), nullable(String.class), nullable(String.class)))
+                .thenReturn(admin);
+        when(httpClient.getWithStatus(anyString(), anyMap())).thenReturn(user);
+        when(httpClient.getWithStatusNoAuth(anyString())).thenReturn(anon);
+    }
+
+    private List<Finding> roleMatrixFindings(List<Finding> findings) {
+        return findings.stream().filter(f -> f.getTitle().startsWith(ROLE_MATRIX_TITLE_PREFIX)).toList();
+    }
+
+    @Test
+    @DisplayName("Role matrix: admin 200 and user 200 with the same body is CRITICAL")
+    void testRoleMatrixSameBodyCritical() throws IOException {
+        String body = "{\"users\":[{\"id\":1},{\"id\":2}]}";
+        stubRoleMatrix(new HttpResponse(200, body, JSON_HEADERS),
+                new HttpResponse(200, "{ \"users\": [ {\"id\":1}, {\"id\":2} ] }", JSON_HEADERS),
+                new HttpResponse(401, "{}", JSON_HEADERS));
+
+        List<Finding> findings = roleMatrixFindings(testCase.execute(roleMatrixEndpoint(), httpClient));
+
+        assertEquals(1, findings.size());
+        assertEquals("Function-Level Authorization Missing", findings.get(0).getTitle());
+        assertEquals(org.owasp.astf.core.result.Severity.CRITICAL, findings.get(0).getSeverity());
+        assertFalse(String.valueOf(findings.get(0).getResponseDetails()).contains("admin-secret"));
+        assertFalse(String.valueOf(findings.get(0).getRequestDetails()).contains("admin-secret"));
+    }
+
+    @Test
+    @DisplayName("Role matrix: admin 200 and user 403 produces no finding")
+    void testRoleMatrixUserForbidden() throws IOException {
+        stubRoleMatrix(new HttpResponse(200, "{\"users\":[1,2]}", JSON_HEADERS),
+                new HttpResponse(403, "{\"error\":\"forbidden\"}", JSON_HEADERS),
+                new HttpResponse(401, "{}", JSON_HEADERS));
+
+        List<Finding> findings = roleMatrixFindings(testCase.execute(roleMatrixEndpoint(), httpClient));
+
+        assertTrue(findings.isEmpty());
+    }
+
+    @Test
+    @DisplayName("Role matrix: admin 200 and user 200 with a different body is MEDIUM Not Confirmed")
+    void testRoleMatrixDifferentBodyMedium() throws IOException {
+        stubRoleMatrix(new HttpResponse(200, "{\"users\":[1,2,3],\"audit\":true}", JSON_HEADERS),
+                new HttpResponse(200, "{\"users\":[1]}", JSON_HEADERS),
+                new HttpResponse(401, "{}", JSON_HEADERS));
+
+        List<Finding> findings = roleMatrixFindings(testCase.execute(roleMatrixEndpoint(), httpClient));
+
+        assertEquals(1, findings.size());
+        assertEquals("Function-Level Authorization Not Confirmed", findings.get(0).getTitle());
+        assertEquals(org.owasp.astf.core.result.Severity.MEDIUM, findings.get(0).getSeverity());
+    }
+
+    @Test
+    @DisplayName("Role matrix: skipped silently when no admin token is configured")
+    void testRoleMatrixSkippedWithoutAdminToken() throws IOException {
+        when(httpClient.getConfiguredAdminToken()).thenReturn(null);
+
+        List<Finding> findings = testCase.testRoleMatrix(roleMatrixEndpoint(), httpClient);
+
+        assertTrue(findings.isEmpty());
+        org.mockito.Mockito.verify(httpClient, org.mockito.Mockito.never()).getWithStatus(anyString(), anyMap());
+        org.mockito.Mockito.verify(httpClient, org.mockito.Mockito.never()).getWithStatusNoAuth(anyString());
+    }
+
+    @Test
+    @DisplayName("Role matrix: write methods are not replayed")
+    void testRoleMatrixIgnoresWrites() throws IOException {
+        when(httpClient.getConfiguredAdminToken()).thenReturn("admin-secret");
+        EndpointInfo endpoint = new EndpointInfo("/api/admin/users", "DELETE");
+        endpoint.setBaseUrl("https://example.com");
+
+        assertTrue(testCase.testRoleMatrix(endpoint, httpClient).isEmpty());
+        org.mockito.Mockito.verify(httpClient, org.mockito.Mockito.never()).getWithStatus(anyString(), anyMap());
+    }
+
+    @Test
+    @DisplayName("Role matrix: ordinary /api/products with same admin/user body is not a finding")
+    void testRoleMatrixOrdinaryProductsNoFinding() throws IOException {
+        String body = "{\"products\":[{\"id\":1},{\"id\":2}]}";
+        stubRoleMatrix(new HttpResponse(200, body, JSON_HEADERS),
+                new HttpResponse(200, body, JSON_HEADERS),
+                new HttpResponse(401, "{}", JSON_HEADERS));
+
+        EndpointInfo products = new EndpointInfo("/api/products", "GET");
+        products.setBaseUrl("https://example.com");
+        List<Finding> findings = roleMatrixFindings(testCase.execute(products, httpClient));
+
+        assertTrue(findings.isEmpty(),
+                "Anonymous refusal alone must not flag a shared catalogue endpoint, got: "
+                        + findings.stream().map(Finding::getTitle).toList());
     }
 }

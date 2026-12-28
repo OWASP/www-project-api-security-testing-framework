@@ -267,4 +267,101 @@ class UnrestrictedResourceConsumptionTestCaseTest {
                 UnrestrictedResourceConsumptionTestCase.CLIENT_IP_HEADERS.stream()
                         .allMatch(name -> "203.0.113.10".equals(h.get(name)))));
     }
+
+    private static final String PATH_BYPASS_TITLE = "Rate Limiting Bypassed With Path Variants";
+
+    /**
+     * Counts plain requests to the original URL /api/users and limits them from the 5th on. Any
+     * other URL gets {@code variantStatus} with {@code variantBody}. {@code originalAfterVariant}
+     * is what the original URL gets once a variant was requested (lets a test reset the window).
+     */
+    private void pathLimiter(int variantStatus, String variantBody, int originalAfterVariant) throws IOException {
+        final int[] original = {0};
+        final boolean[] sawVariant = {false};
+        when(httpClient.getWithStatus(anyString(), anyMap())).thenAnswer(inv -> {
+            String url = inv.getArgument(0);
+            if (!url.equals("/api/users")) {
+                sawVariant[0] = true;
+                return new HttpResponse(variantStatus, variantBody, Map.of());
+            }
+            if (sawVariant[0]) {
+                return new HttpResponse(originalAfterVariant, originalAfterVariant == 429
+                        ? "{\"error\":\"Too Many Requests\"}" : "{\"users\":[]}", Map.of());
+            }
+            original[0]++;
+            return original[0] >= 5
+                    ? new HttpResponse(429, "{\"error\":\"Too Many Requests\"}", Map.of())
+                    : new HttpResponse(200, "{\"users\":[]}", Map.of());
+        });
+    }
+
+    @Test
+    @DisplayName("Path variants of a URL change only its last segment and what follows")
+    void testPathVariants() {
+        assertEquals(List.of(
+                "https://api.example.com/v1/users/",
+                "https://api.example.com/v1/USERS",
+                "https://api.example.com/v1//users",
+                "https://api.example.com/v1/users?astf_v=1",
+                "https://api.example.com/v1/users;astf"),
+                UnrestrictedResourceConsumptionTestCase.pathVariants("https://api.example.com/v1/users"));
+        assertEquals(List.of(
+                "https://api.example.com/v1/users?page=1",
+                "https://api.example.com/v1/USERS/?page=1",
+                "https://api.example.com/v1//users/?page=1",
+                "https://api.example.com/v1/users/?page=1&astf_v=1",
+                "https://api.example.com/v1/users/;astf?page=1"),
+                UnrestrictedResourceConsumptionTestCase.pathVariants("https://api.example.com/v1/users/?page=1"));
+        assertFalse(UnrestrictedResourceConsumptionTestCase.pathVariants("/api/v1/42")
+                .contains("/api/v1/42"), "a segment without letters gets no case variant");
+        assertEquals(4, UnrestrictedResourceConsumptionTestCase.pathVariants("/api/v1/42").size());
+        assertTrue(UnrestrictedResourceConsumptionTestCase.pathVariants("https://api.example.com/").isEmpty());
+        assertTrue(UnrestrictedResourceConsumptionTestCase.pathVariants("https://api.example.com").isEmpty());
+    }
+
+    @Test
+    @DisplayName("Limiter keyed on the path string is reported as bypassed with path variants")
+    void testRateLimitBypassedWithPathVariants() throws IOException {
+        pathLimiter(200, "{\"users\":[]}", 429);
+
+        List<Finding> findings = testCase.execute(new EndpointInfo("/api/users", "GET"), httpClient);
+
+        List<Finding> bypass = findings.stream().filter(f -> f.getTitle().equals(PATH_BYPASS_TITLE)).toList();
+        assertEquals(1, bypass.size());
+        assertEquals(Severity.MEDIUM, bypass.get(0).getSeverity());
+        assertTrue(bypass.get(0).getEvidence().contains("(5/5)"));
+        assertTrue(bypass.get(0).getEvidence().contains("/api/USERS"));
+        assertTrue(findings.stream().noneMatch(f -> f.getTitle().equals("Missing Rate Limiting")));
+        assertTrue(findings.stream().noneMatch(f -> f.getTitle().equals(BYPASS_TITLE)));
+    }
+
+    @Test
+    @DisplayName("Path variants that are limited too are not reported")
+    void testPathVariantsAlsoLimited() throws IOException {
+        pathLimiter(429, "{\"error\":\"Too Many Requests\"}", 429);
+
+        List<Finding> findings = testCase.execute(new EndpointInfo("/api/users", "GET"), httpClient);
+
+        assertTrue(findings.stream().noneMatch(f -> f.getTitle().equals(PATH_BYPASS_TITLE)));
+    }
+
+    @Test
+    @DisplayName("An HTML fallback page for unknown paths is not taken for an accepted variant")
+    void testHtmlFallbackIsNotAPathBypass() throws IOException {
+        pathLimiter(200, "<!doctype html><html><body>Not found</body></html>", 429);
+
+        List<Finding> findings = testCase.execute(new EndpointInfo("/api/users", "GET"), httpClient);
+
+        assertTrue(findings.stream().noneMatch(f -> f.getTitle().equals(PATH_BYPASS_TITLE)));
+    }
+
+    @Test
+    @DisplayName("A window that resets during the path variants is not taken for a bypass")
+    void testWindowResetIsNotAPathBypass() throws IOException {
+        pathLimiter(200, "{\"users\":[]}", 200);
+
+        List<Finding> findings = testCase.execute(new EndpointInfo("/api/users", "GET"), httpClient);
+
+        assertTrue(findings.stream().noneMatch(f -> f.getTitle().equals(PATH_BYPASS_TITLE)));
+    }
 }
