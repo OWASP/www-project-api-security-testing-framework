@@ -1,0 +1,111 @@
+name: 'OWASP ASTF API security scan'
+description: 'Scan an API for OWASP API Security Top 10 issues with the OWASP API Security Testing Framework.'
+author: 'OWASP ASTF maintainers'
+branding:
+  icon: 'shield'
+  color: 'blue'
+
+inputs:
+  target-url:
+    description: 'Base URL of the API to scan. Only scan systems you are authorized to test.'
+    required: false
+  config-file:
+    description: 'ASTF YAML/JSON/properties config file (needs a targetUrl in it when target-url is not set).'
+    required: false
+  endpoints-file:
+    description: 'File listing the endpoints to test (use with config discovery switched off for grey-box scans).'
+    required: false
+  token:
+    description: 'Bearer token for the primary identity. Pass it from a secret.'
+    required: false
+  secondary-token:
+    description: 'Bearer token for a second identity, which enables the cross-user BOLA checks.'
+    required: false
+  api-key:
+    description: 'API key. Pass it from a secret.'
+    required: false
+  format:
+    description: 'Report format: JSON, HTML, SARIF or XML.'
+    required: false
+    default: 'SARIF'
+  output:
+    description: 'Report file path.'
+    required: false
+    default: 'astf-results.sarif'
+  fail-on:
+    description: 'Lowest severity that fails the scan (CRITICAL, HIGH, MEDIUM, LOW, INFO). Needs an ASTF release that has --fail-on (2.1.0 or later). Empty means any finding fails.'
+    required: false
+    default: ''
+  fail-on-findings:
+    description: 'Set to false to keep the job green when findings are reported. Scan errors still fail it.'
+    required: false
+    default: 'true'
+  upload-sarif:
+    description: 'Set to true to upload the SARIF report to GitHub code scanning (the job needs security-events: write).'
+    required: false
+    default: 'false'
+  version:
+    description: 'ASTF release to run, for example v2.1.0 or latest. Pin a version in production workflows.'
+    required: false
+    default: 'latest'
+  extra-args:
+    description: 'Extra ASTF command-line arguments, split on spaces.'
+    required: false
+    default: ''
+
+outputs:
+  exit-code:
+    description: 'ASTF exit code: 0 nothing at or above fail-on, 1 findings, 2 configuration or scan error.'
+    value: ${{ steps.scan.outputs.exit-code }}
+  report-path:
+    description: 'Path of the report file.'
+    value: ${{ steps.scan.outputs.report-path }}
+  version:
+    description: 'The ASTF release that ran.'
+    value: ${{ steps.scan.outputs.version }}
+
+runs:
+  using: 'composite'
+  steps:
+    - id: java
+      uses: actions/setup-java@v4
+      with:
+        java-version: '21'
+        distribution: 'temurin'
+
+    - id: scan
+      shell: bash
+      env:
+        ASTF_TARGET_URL: ${{ inputs.target-url }}
+        ASTF_CONFIG_FILE: ${{ inputs.config-file }}
+        ASTF_ENDPOINTS_FILE: ${{ inputs.endpoints-file }}
+        ASTF_TOKEN: ${{ inputs.token }}
+        ASTF_SECONDARY_TOKEN: ${{ inputs.secondary-token }}
+        ASTF_API_KEY: ${{ inputs.api-key }}
+        ASTF_FORMAT: ${{ inputs.format }}
+        ASTF_OUTPUT: ${{ inputs.output }}
+        ASTF_FAIL_ON: ${{ inputs.fail-on }}
+        ASTF_VERSION: ${{ inputs.version }}
+        ASTF_EXTRA_ARGS: ${{ inputs.extra-args }}
+        ASTF_JAVA_HOME: ${{ steps.java.outputs.path }}
+      # Quoted and run through bash so a work directory with spaces, a Windows backslash path or a
+      # missing executable bit cannot break it.
+      run: bash "$GITHUB_ACTION_PATH/scripts/run-astf-action.sh"
+
+    - # Only a SARIF report can be uploaded; any other format makes upload-sarif fail the job.
+      if: ${{ always() && inputs.upload-sarif == 'true' && inputs.format == 'sarif' && steps.scan.outputs.exit-code != '' && steps.scan.outputs.exit-code < 2 }}
+      uses: github/codeql-action/upload-sarif@v3
+      with:
+        sarif_file: ${{ steps.scan.outputs.report-path }}
+
+    - shell: bash
+      env:
+        RC: ${{ steps.scan.outputs.exit-code }}
+        FAIL_ON_FINDINGS: ${{ inputs.fail-on-findings }}
+      run: |
+        if [ -z "$RC" ] || [ "$RC" -ge 2 ]; then
+          echo "ASTF did not complete (exit code ${RC:-none})."; exit 1
+        fi
+        if [ "$RC" -eq 1 ] && [ "$FAIL_ON_FINDINGS" != "false" ]; then
+          echo "ASTF reported findings."; exit 1
+        fi

@@ -576,6 +576,9 @@ public class BrokenFunctionLevelAuthorizationTestCase implements TestCase {
                     );
                     finding.setRequestDetails(method + " " + fullUrl + " (no credentials)");
                     finding.setResponseDetails("HTTP " + testResponse.getStatusCode());
+                    // The HTML, SARIF and XML reports print only the evidence field, so without it this
+                    // finding showed nothing to check (issue #223).
+                    finding.setEvidence(method + " without credentials: HTTP " + testResponse.getStatusCode());
                     findings.add(finding);
                 }
             } catch (Exception e) {
