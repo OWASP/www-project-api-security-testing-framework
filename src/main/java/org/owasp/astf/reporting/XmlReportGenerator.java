@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.nio.file.Paths;
 import java.time.format.DateTimeFormatter;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -18,6 +19,11 @@ import org.owasp.astf.core.result.Severity;
 public class XmlReportGenerator implements ReportGenerator {
     private static final Logger logger = LogManager.getLogger(XmlReportGenerator.class);
     private static final DateTimeFormatter FORMATTER = DateTimeFormatter.ISO_LOCAL_DATE_TIME;
+
+    // Characters XML 1.0 does not allow, not even as a character reference. Findings quote server
+    // responses, so one such character would make the whole report unreadable.
+    private static final Pattern INVALID_XML_CHARS = Pattern.compile(
+            "[^\\t\\n\\r\\x{20}-\\x{D7FF}\\x{E000}-\\x{FFFD}\\x{10000}-\\x{10FFFF}]");
 
     @Override
     public String generate(ScanResult result) throws IOException {
@@ -81,7 +87,8 @@ public class XmlReportGenerator implements ReportGenerator {
 
     private String esc(String value) {
         if (value == null) return "";
-        return value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        return INVALID_XML_CHARS.matcher(value).replaceAll("\uFFFD")
+                .replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
                 .replace("\"", "&quot;").replace("'", "&apos;");
     }
 }
