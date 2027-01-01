@@ -103,30 +103,42 @@ public class EndpointInfo {
     /**
      * Percent-encodes characters in {@code rawPath} that aren't valid in a raw URI path
      * (e.g. {@code {}}, spaces), while leaving already-valid path structure — including
-     * legitimately pre-encoded sequences like {@code %20} — untouched.
+     * legitimately pre-encoded sequences like {@code %20} — untouched. Everything after the first
+     * {@code ?} is a query string and stays one.
      */
     private static String encodePath(String rawPath) {
+        int question = rawPath.indexOf('?');
         try {
-            // URI's multi-argument constructor always quotes '%', so encode only the text
-            // between existing escapes and copy each escape through as it is.
-            StringBuilder encoded = new StringBuilder();
-            Matcher escape = PERCENT_ESCAPE.matcher(rawPath);
-            int start = 0;
-            while (escape.find()) {
-                encoded.append(encodeSegment(rawPath.substring(start, escape.start())));
-                encoded.append(escape.group());
-                start = escape.end();
+            if (question < 0) {
+                return encode(rawPath, false);
             }
-            encoded.append(encodeSegment(rawPath.substring(start)));
-            return encoded.toString();
+            return encode(rawPath.substring(0, question), false) + "?" + encode(rawPath.substring(question + 1), true);
         } catch (URISyntaxException e) {
             return rawPath; // fall back to the original string if it's unencodable for some other reason
         }
     }
 
-    private static String encodeSegment(String text) throws URISyntaxException {
+    private static String encode(String text, boolean query) throws URISyntaxException {
+        // URI's multi-argument constructor always quotes '%', so encode only the text
+        // between existing escapes and copy each escape through as it is.
+        StringBuilder encoded = new StringBuilder();
+        Matcher escape = PERCENT_ESCAPE.matcher(text);
+        int start = 0;
+        while (escape.find()) {
+            encoded.append(encodeSegment(text.substring(start, escape.start()), query));
+            encoded.append(escape.group());
+            start = escape.end();
+        }
+        encoded.append(encodeSegment(text.substring(start), query));
+        return encoded.toString();
+    }
+
+    private static String encodeSegment(String text, boolean query) throws URISyntaxException {
         if (text.isEmpty()) {
             return text;
+        }
+        if (query) {
+            return new URI("http", "placeholder.invalid", "/", text, null).getRawQuery();
         }
         // Prefix a slash so the text is always an absolute path, then drop it again.
         return new URI("http", "placeholder.invalid", "/" + text, null).getRawPath().substring(1);

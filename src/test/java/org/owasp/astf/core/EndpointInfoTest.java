@@ -56,6 +56,23 @@ class EndpointInfoTest {
     }
 
     @Test
+    @DisplayName("getFullUrl keeps the query string of an endpoint")
+    void testGetFullUrlKeepsQueryString() {
+        EndpointInfo endpoint = new EndpointInfo("/api/orders?order_id=42&next=/a?b", "GET");
+        endpoint.setBaseUrl("http://127.0.0.1:5002");
+
+        assertEquals("http://127.0.0.1:5002/api/orders?order_id=42&next=/a?b", endpoint.getFullUrl());
+    }
+
+    @Test
+    @DisplayName("getFullUrl encodes the query string but keeps existing escapes")
+    void testGetFullUrlEncodesQueryString() {
+        EndpointInfo endpoint = new EndpointInfo("/users/{id}?name=a b&mail=a%40b.com&filter={x}", "GET");
+
+        assertEquals("/users/%7Bid%7D?name=a%20b&mail=a%40b.com&filter=%7Bx%7D", endpoint.getFullUrl());
+    }
+
+    @Test
     @DisplayName("resolvedFromTemplate defaults to false and reflects setter changes")
     void testResolvedFromTemplateFlag() {
         EndpointInfo endpoint = new EndpointInfo("/users/v1/{username}", "GET");

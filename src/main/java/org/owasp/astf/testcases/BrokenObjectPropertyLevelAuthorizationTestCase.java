@@ -279,7 +279,7 @@ public class BrokenObjectPropertyLevelAuthorizationTestCase implements TestCase 
             if (writeJson != null) {
                 String id = textField(writeJson, "id", "_id", "uuid");
                 if (id != null) {
-                    String url = joinUrl(endpoint.getFullUrl().replaceAll("/$", ""), id);
+                    String url = joinUrl(withoutQuery(endpoint.getFullUrl()), id);
                     // Avoid appending onto .../register/id — use parent collection when path ends with register/signup.
                     if (isRegisterStylePath(endpoint.getPath())) {
                         url = joinUrl(parentCollectionUrl(endpoint), id);
@@ -499,12 +499,17 @@ public class BrokenObjectPropertyLevelAuthorizationTestCase implements TestCase 
     }
 
     private static String parentCollectionUrl(EndpointInfo endpoint) {
-        String full = trimSlash(endpoint.getFullUrl());
+        String full = trimSlash(withoutQuery(endpoint.getFullUrl()));
         int slash = full.lastIndexOf('/');
         if (slash <= 0) {
             return full;
         }
         return full.substring(0, slash);
+    }
+
+    private static String withoutQuery(String url) {
+        int question = url.indexOf('?');
+        return question < 0 ? url : url.substring(0, question);
     }
 
     private static String joinUrl(String base, String id) {
