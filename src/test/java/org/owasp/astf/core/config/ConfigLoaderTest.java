@@ -263,6 +263,20 @@ class ConfigLoaderTest {
     }
 
     @Test
+    @DisplayName("Should upper-case the method of an endpoint read from a text file")
+    void testLoadEndpointsFromFileUpperCasesMethod(@TempDir Path tempDir) throws IOException {
+        Path endpointsFile = tempDir.resolve("endpoints.txt");
+        Files.writeString(endpointsFile, "post /api/Webhooks\nDelete /api/users/1\n");
+
+        List<EndpointInfo> endpoints = loader.loadEndpointsFromFile(endpointsFile.toString());
+
+        assertEquals(2, endpoints.size());
+        assertEquals("POST", endpoints.get(0).getMethod());
+        assertEquals("/api/Webhooks", endpoints.get(0).getPath());
+        assertEquals("DELETE", endpoints.get(1).getMethod());
+    }
+
+    @Test
     @DisplayName("Should throw IOException for missing endpoint file")
     void testMissingEndpointFile() {
         assertThrows(IOException.class,

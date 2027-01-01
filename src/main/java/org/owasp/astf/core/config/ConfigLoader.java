@@ -7,6 +7,7 @@ import java.nio.file.Files;
 import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
 import java.util.function.Function;
@@ -129,7 +130,7 @@ public class ConfigLoader {
 
             String[] parts = line.split("\\s+", 2);
             if (parts.length == 2) {
-                String method = parts[0].trim();
+                String method = parts[0].trim().toUpperCase(Locale.ROOT);
                 String path = parts[1].trim();
                 endpoints.add(new EndpointInfo(path, method));
             } else {
