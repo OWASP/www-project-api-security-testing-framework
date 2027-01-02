@@ -167,6 +167,12 @@ Add ASTF to your GitHub Actions pipeline to scan on every pull request:
   subsystems, to keep the project a security-testing engine rather than a security-operations
   platform
 
+## Support
+
+- **Questions and discussion:** [GitHub Discussions](https://github.com/OWASP/www-project-api-security-testing-framework/discussions), or `#project-api-security-testing-framework` on the [OWASP Slack](https://owasp.org/slack/invite)
+- **Bugs and feature requests:** [GitHub Issues](https://github.com/OWASP/www-project-api-security-testing-framework/issues)
+- **Security vulnerabilities in ASTF itself:** report them privately as described in the [security policy](https://github.com/OWASP/www-project-api-security-testing-framework/blob/main/SECURITY.md), not in a public issue
+
 ## Getting Involved
 
 The API Security Testing Framework welcomes community contributions:
