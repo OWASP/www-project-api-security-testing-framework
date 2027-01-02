@@ -153,7 +153,7 @@ public class IntegrationManager {
      *
      * @param integration The integration to register
      */
-    public void registerIntegration(CIIntegration integration) {
+    public final void registerIntegration(CIIntegration integration) {
         availableIntegrations.put(integration.getName(), integration);
         logger.debug("Registered integration: {}", integration.getName());
     }

@@ -31,7 +31,7 @@ public class IntegrationManager {
      *
      * @param integration the integration to add
      */
-    public void registerIntegration(Integration integration) {
+    public final void registerIntegration(Integration integration) {
         integrations.add(integration);
         logger.debug("Registered integration: {}", integration.getName());
     }

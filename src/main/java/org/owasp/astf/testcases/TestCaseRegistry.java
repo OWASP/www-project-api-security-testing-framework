@@ -51,7 +51,7 @@ public class TestCaseRegistry {
      *
      * @param testCase The test case to register
      */
-    public void register(TestCase testCase) {
+    public final void register(TestCase testCase) {
         availableTestCases.add(testCase);
         logger.debug("Registered test case: {}", testCase.getId());
     }

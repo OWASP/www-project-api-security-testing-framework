@@ -517,7 +517,7 @@ public class GitHubActionsConfigAdapter implements ConfigAdapter {
         // Parse headers
         if (rootNode.has("headers") && rootNode.get("headers").isObject()) {
             JsonNode headersNode = rootNode.get("headers");
-            headersNode.fields().forEachRemaining(entry -> {
+            headersNode.properties().forEach(entry -> {
                 config.addHeader(entry.getKey(), entry.getValue().asText());
             });
         }

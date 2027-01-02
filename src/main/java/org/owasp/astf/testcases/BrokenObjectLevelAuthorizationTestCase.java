@@ -409,7 +409,7 @@ public class BrokenObjectLevelAuthorizationTestCase implements TestCase {
                 return false;
             }
             int identifiers = 0;
-            var fields = objA.fields();
+            var fields = objA.properties().iterator();
             while (fields.hasNext()) {
                 var field = fields.next();
                 if (!field.getValue().isValueNode() || !IDENTIFIER_KEY.matcher(field.getKey()).matches()) {
