@@ -549,6 +549,7 @@ Apache License 2.0 — see [LICENSE](LICENSE) for details.
 
 ## Contact
 
-- Project Leader: [Govindarajan Lakshmikanthan](https://github.com/GovindarajanL)
+- Founder and Project Leader: [Govindarajan Lakshmikanthan](https://github.com/GovindarajanL)
+- Co-Leader: [Vivek Dhaduvai](https://github.com/dhaduvaivivek)
 - OWASP Project Page: [owasp.org/www-project-api-security-testing-framework](https://owasp.org/www-project-api-security-testing-framework/)
 - Slack: `#project-api-security-testing-framework`

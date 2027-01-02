@@ -196,10 +196,7 @@ This project is licensed under the [Apache 2.0 License](https://www.apache.org/l
 
 ## Project Leaders
 
-- [Govindarajan Lakshmikanthan](mailto:govindarajan.lakshmikanthan@owasp.org) — Project Leader
+- [Govindarajan Lakshmikanthan](mailto:govindarajan.lakshmikanthan@owasp.org) — Founder and Project Leader (since March 2025)
   - GitHub: [@GovindarajanL](https://github.com/GovindarajanL)
-
-## Maintainers
-
-- Vivek Dhaduvai — Project Maintainer
+- Vivek Dhaduvai — Co-Leader (since January 2027; previously Project Maintainer)
   - GitHub: [@dhaduvaivivek](https://github.com/dhaduvaivivek)
