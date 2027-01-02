@@ -354,10 +354,10 @@ public class UnrestrictedResourceConsumptionTestCase implements TestCase {
         }
 
         // Try requesting an extremely large page size
-        List<String> largeSizeParams = List.of("?limit=10000", "?page_size=10000", "?per_page=10000", "?count=10000");
+        List<String> largeSizeParams = List.of("limit=10000", "page_size=10000", "per_page=10000", "count=10000");
 
         for (String param : largeSizeParams) {
-            String testUrl = endpoint.getFullUrl() + param;
+            String testUrl = endpoint.getFullUrl() + (endpoint.getFullUrl().contains("?") ? "&" : "?") + param;
             try {
                 HttpResponse response = httpClient.getWithStatus(testUrl, Map.of());
                 if (response != null && response.isSuccess()) {

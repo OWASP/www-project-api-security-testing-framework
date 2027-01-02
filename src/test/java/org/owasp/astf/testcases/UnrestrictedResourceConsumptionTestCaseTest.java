@@ -56,6 +56,18 @@ class UnrestrictedResourceConsumptionTestCaseTest {
     }
 
     @Test
+    @DisplayName("Should add the page size to an existing query string")
+    void testPageSizeKeepsQueryString() throws IOException {
+        EndpointInfo endpoint = new EndpointInfo("/api/users?team=7", "GET");
+        when(httpClient.getWithStatus(anyString(), anyMap()))
+                .thenReturn(new HttpResponse(200, "{\"users\":[]}", Map.of()));
+
+        testCase.execute(endpoint, httpClient);
+
+        verify(httpClient).getWithStatus(eq("/api/users?team=7&limit=10000"), anyMap());
+    }
+
+    @Test
     @DisplayName("Should not flag endpoints with proper rate limiting")
     void testRateLimitingPresent() throws IOException {
         EndpointInfo endpoint = new EndpointInfo("/api/users", "GET");

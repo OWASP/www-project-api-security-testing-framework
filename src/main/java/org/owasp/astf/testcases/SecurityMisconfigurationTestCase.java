@@ -507,7 +507,8 @@ public class SecurityMisconfigurationTestCase implements TestCase {
         for (String payload : malformedPayloads) {
             try {
                 HttpResponse response = endpoint.getMethod().equalsIgnoreCase("GET")
-                        ? httpClient.getWithStatus(endpoint.getFullUrl() + "?q=" + urlEncode(payload), Map.of())
+                        ? httpClient.getWithStatus(endpoint.getFullUrl()
+                                + (endpoint.getFullUrl().contains("?") ? "&" : "?") + "q=" + urlEncode(payload), Map.of())
                         : httpClient.postWithStatus(endpoint.getFullUrl(), Map.of(), "application/json", payload);
 
                 if (response != null && response.isServerError()) {

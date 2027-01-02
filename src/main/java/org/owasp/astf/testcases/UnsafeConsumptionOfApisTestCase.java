@@ -278,7 +278,8 @@ public class UnsafeConsumptionOfApisTestCase implements TestCase {
     private HttpResponse sendIntegrationPayload(EndpointInfo endpoint, HttpClient httpClient,
                                                 String method, String payload) throws IOException {
         if (method.equals("GET")) {
-            String testUrl = endpoint.getFullUrl() + "?data=" + urlEncode(payload)
+            String testUrl = endpoint.getFullUrl()
+                    + (endpoint.getFullUrl().contains("?") ? "&" : "?") + "data=" + urlEncode(payload)
                     + "&query=" + urlEncode(payload);
             return httpClient.getWithStatus(testUrl, Map.of());
         }
