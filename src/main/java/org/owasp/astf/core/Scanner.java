@@ -49,6 +49,8 @@ public class Scanner {
     private final AtomicInteger totalTasks = new AtomicInteger(0);
     // Tasks cut short by the scan timeout or executor shutdown (never counted as completed)
     private final AtomicInteger abandonedTasks = new AtomicInteger(0);
+    // Checks that threw instead of returning; their findings, if any, are lost
+    private final AtomicInteger failedTasks = new AtomicInteger(0);
     // Overrides the minute-granularity config timeout; tests only
     private long timeoutMillisOverride = -1;
     private final Map<Severity, AtomicInteger> findingsBySeverity = new ConcurrentHashMap<>();
@@ -100,6 +102,7 @@ public class Scanner {
     public ScanResult scan() {
         scanStartTime = LocalDateTime.now();
         List<Finding> findings = new ArrayList<>();
+        String fatalError = null;
 
         try {
             logger.info("Starting API security scan for target: {}", config.getTargetUrl());
@@ -222,11 +225,16 @@ public class Scanner {
                                     logger.debug("Found {} issues with {} on {}",
                                             testFindings.size(), testCase.getId(), endpoint);
                                 }
-                            } catch (Exception e) {
+                            } catch (Exception | Error e) {
+                                // Errors too: an OutOfMemoryError from one huge response would
+                                // otherwise pass as a finished check.
                                 // A task interrupted mid-request by the timeout/shutdown did not finish
                                 abandoned = Thread.currentThread().isInterrupted();
+                                if (!abandoned) {
+                                    failedTasks.incrementAndGet();
+                                }
                                 logger.error("Error executing test case {} on endpoint {}: {}",
-                                        testCase.getId(), endpoint.getPath(), e.getMessage());
+                                        testCase.getId(), endpoint.getPath(), e.toString());
                                 logger.debug("Exception details:", e);
                             } finally {
                                 concurrencyLimiter.release();
@@ -286,6 +294,7 @@ public class Scanner {
                     findingsBySeverity.get(Severity.INFO).get());
 
         } catch (Exception e) {
+            fatalError = e.toString();
             logger.error("Unhandled exception during scan: {}", e.getMessage());
             logger.debug("Exception details:", e);
         }
@@ -294,8 +303,30 @@ public class Scanner {
         ScanResult result = new ScanResult(config.getTargetUrl(), findings);
         result.setScanStartTime(scanStartTime);
         result.setScanEndTime(scanEndTime);
+        addIncompleteReasons(result, fatalError);
 
         return result;
+    }
+
+    private void addIncompleteReasons(ScanResult result, String fatalError) {
+        if (fatalError != null) {
+            result.addIncompleteReason("The scan stopped on an unexpected error: " + fatalError);
+        }
+        if (httpClient.isTargetUnreachable()) {
+            result.addIncompleteReason("No request got a response from " + config.getTargetUrl()
+                    + "; check the URL and that the target is running");
+        }
+        if (abandonedTasks.get() > 0) {
+            result.addIncompleteReason(abandonedTasks.get() + " of " + totalTasks.get()
+                    + " checks were cut short by the scan timeout (--timeout)");
+        }
+        if (failedTasks.get() > 0) {
+            result.addIncompleteReason(failedTasks.get() + " of " + totalTasks.get()
+                    + " checks failed with an error; see astf-scan.log");
+        }
+        for (String reason : result.getIncompleteReasons()) {
+            logger.warn("Scan incomplete: {}", reason);
+        }
     }
 
     // Package-private accessors for tests.
@@ -352,6 +383,8 @@ public class Scanner {
         ScanResult result = new ScanResult(config.getTargetUrl(), List.of());
         result.setScanStartTime(scanStartTime);
         result.setScanEndTime(scanEndTime);
+        result.addIncompleteReason("No endpoints to scan, so nothing was tested");
+        addIncompleteReasons(result, null);
         return result;
     }
 }

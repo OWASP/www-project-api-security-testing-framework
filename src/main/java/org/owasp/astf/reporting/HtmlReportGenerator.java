@@ -52,6 +52,14 @@ public class HtmlReportGenerator implements ReportGenerator {
         sb.append("  <p><strong>Total Findings:</strong> ").append(result.getTotalFindingsCount()).append("</p>\n");
         sb.append("</div>\n");
 
+        if (!result.isComplete()) {
+            sb.append("<div class=\"incomplete\"><strong>This scan is incomplete.</strong><ul>\n");
+            for (String reason : result.getIncompleteReasons()) {
+                sb.append("  <li>").append(esc(reason)).append("</li>\n");
+            }
+            sb.append("</ul></div>\n");
+        }
+
         // Severity breakdown
         sb.append("<div class=\"severity-grid\">\n");
         for (Severity sev : Severity.values()) {
@@ -86,7 +94,7 @@ public class HtmlReportGenerator implements ReportGenerator {
                 sb.append("  </div>\n");
                 sb.append("</div>\n");
             }
-        } else {
+        } else if (result.isComplete()) {
             sb.append("<div class=\"no-findings\">No security issues were detected during the scan.</div>\n");
         }
 
@@ -144,6 +152,8 @@ public class HtmlReportGenerator implements ReportGenerator {
                    font-size: 0.9em; word-break: break-all; }
             .no-findings { background: #d5f5e3; border-radius: 8px; padding: 24px;
                            text-align: center; color: #1e8449; font-size: 1.1em; }
+            .incomplete { background: #fdecea; border-left: 4px solid #c0392b; border-radius: 8px;
+                          padding: 16px 20px; margin-bottom: 20px; }
             .footer { text-align: center; padding: 24px; color: #999; font-size: 0.85em; }
             h2 { color: #2c3e50; }
             """;

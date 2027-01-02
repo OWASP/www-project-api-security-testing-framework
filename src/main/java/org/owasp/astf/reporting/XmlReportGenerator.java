@@ -41,6 +41,10 @@ public class XmlReportGenerator implements ReportGenerator {
         sb.append("  <scanEndTime>").append(
                 result.getScanEndTime() != null ? result.getScanEndTime().format(FORMATTER) : "")
                 .append("</scanEndTime>\n");
+        sb.append("  <scanComplete>").append(result.isComplete()).append("</scanComplete>\n");
+        for (String reason : result.getIncompleteReasons()) {
+            sb.append("  <incompleteReason>").append(esc(reason)).append("</incompleteReason>\n");
+        }
         sb.append("  <totalFindings>").append(result.getTotalFindingsCount()).append("</totalFindings>\n");
 
         sb.append("  <severitySummary>\n");

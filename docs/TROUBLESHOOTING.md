@@ -79,12 +79,13 @@ Could not find artifact org.apache.maven.plugins:maven-resources-plugin:jar:3.4.
 Error: Process completed with exit code 2.
 ```
 
-**Cause:** Bad configuration, unreachable target, or missing required flags.  
+**Cause:** Bad configuration, missing required flags, or an incomplete scan: the target never answered, the scan hit `--timeout`, a check crashed, or there were no endpoints to test. The console prints `Scan incomplete:` with the reason, and the report repeats it.  
 **Fix checklist:**
 1. Confirm the target URL is reachable: `curl -I https://api.example.com`
 2. Confirm `-u` (URL) or `-c` (config file) is provided
 3. Run with `-v` to see verbose error output
-4. Check `astf-scan.log` for the full stack trace
+4. If the scan was cut short, raise `--timeout` (minutes) or test fewer endpoints
+5. Check `astf-scan.log` for the error
 
 ---
 

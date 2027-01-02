@@ -98,6 +98,66 @@ class ScannerTest {
 
         assertNotNull(result);
         assertEquals(0, result.getTotalFindingsCount());
+        assertFalse(result.isComplete(), "a scan that tested nothing is not a clean one");
+    }
+
+    @Test
+    @DisplayName("Should mark the scan incomplete when the target never answers")
+    void testUnreachableTargetIsIncomplete() throws IOException {
+        ScanConfig config = buildConfig();
+        config.addEndpoint(new EndpointInfo("/api/users", "GET"));
+        config.setEnabledTestCaseIds(List.of("ASTF-API8-2023"));
+        server.shutdown();
+
+        ScanResult result = new Scanner(config).scan();
+
+        assertEquals(0, result.getTotalFindingsCount());
+        assertEquals(1, result.getIncompleteReasons().size(), result.getIncompleteReasons().toString());
+        assertTrue(result.getIncompleteReasons().get(0).contains("No request got a response"));
+    }
+
+    @Test
+    @DisplayName("Should mark the scan incomplete when a check throws, including an Error")
+    void testFailedCheckIsIncomplete() {
+        TestCaseRegistry custom = new TestCaseRegistry() {
+            @Override
+            public List<TestCase> getEnabledTestCases(ScanConfig cfg) {
+                return List.of(new FailingTestCase(new OutOfMemoryError("simulated")),
+                        new FailingTestCase(new IllegalStateException("simulated")));
+            }
+        };
+        ScanConfig config = buildConfig();
+        config.addEndpoint(new EndpointInfo("/api/users", "GET"));
+
+        ScanResult result = new Scanner(config, custom).scan();
+
+        assertEquals(List.of("2 of 2 checks failed with an error; see astf-scan.log"),
+                result.getIncompleteReasons());
+    }
+
+    private record FailingTestCase(Throwable failure) implements TestCase {
+        @Override
+        public String getId() {
+            return "FAILING";
+        }
+
+        @Override
+        public String getName() {
+            return "FAILING";
+        }
+
+        @Override
+        public String getDescription() {
+            return "FAILING";
+        }
+
+        @Override
+        public List<Finding> execute(EndpointInfo endpoint, HttpClient httpClient) {
+            if (failure instanceof Error error) {
+                throw error;
+            }
+            throw (RuntimeException) failure;
+        }
     }
 
     @Test
@@ -205,7 +265,7 @@ class ScannerTest {
 
         Scanner scanner = new Scanner(config, custom);
         scanner.setTimeoutMillisForTesting(1500);
-        scanner.scan();
+        ScanResult result = scanner.scan();
 
         int total = scanner.getTotalTasks();
         assertEquals(10, total);
@@ -215,6 +275,8 @@ class ScannerTest {
         assertTrue(scanner.getCompletedTasks() < total, "Completed must not reach the total");
         assertEquals(total, scanner.getCompletedTasks() + scanner.getAbandonedTasks(),
                 "Every task is either completed or abandoned");
+        assertEquals(List.of(scanner.getAbandonedTasks() + " of 10 checks were cut short by the scan timeout (--timeout)"),
+                result.getIncompleteReasons());
     }
 
     @Test
@@ -232,7 +294,7 @@ class ScannerTest {
         config.addEndpoint(new EndpointInfo("/api/b", "GET"));
 
         Scanner scanner = new Scanner(config, custom);
-        scanner.scan();
+        assertTrue(scanner.scan().isComplete());
 
         assertEquals(2, scanner.getCompletedTasks());
         assertEquals(0, scanner.getAbandonedTasks());

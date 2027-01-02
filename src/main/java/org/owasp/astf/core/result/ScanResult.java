@@ -1,6 +1,7 @@
 package org.owasp.astf.core.result;
 
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -13,6 +14,7 @@ public class ScanResult {
     private LocalDateTime scanStartTime;
     private LocalDateTime scanEndTime;
     private final List<Finding> findings;
+    private final List<String> incompleteReasons = new ArrayList<>();
 
     public ScanResult(String targetUrl, List<Finding> findings) {
         this.targetUrl = targetUrl;
@@ -39,6 +41,23 @@ public class ScanResult {
 
     public void setScanEndTime(LocalDateTime scanEndTime) {
         this.scanEndTime = scanEndTime;
+    }
+
+    /**
+     * Records why part of the scan did not run, so an empty findings list is not read as a clean
+     * target.
+     */
+    public void addIncompleteReason(String reason) {
+        incompleteReasons.add(reason);
+    }
+
+    /** @return why the scan did not cover everything it set out to, empty when it did */
+    public List<String> getIncompleteReasons() {
+        return List.copyOf(incompleteReasons);
+    }
+
+    public boolean isComplete() {
+        return incompleteReasons.isEmpty();
     }
 
     public List<Finding> getFindings() {

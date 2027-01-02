@@ -138,7 +138,15 @@ public class SarifReportGenerator implements ReportGenerator {
         // Invocation
         ArrayNode invocations = mapper.createArrayNode();
         ObjectNode invocation = mapper.createObjectNode();
-        invocation.put("executionSuccessful", true);
+        invocation.put("executionSuccessful", result.isComplete());
+        if (!result.isComplete()) {
+            ArrayNode notifications = invocation.putArray("toolExecutionNotifications");
+            for (String reason : result.getIncompleteReasons()) {
+                ObjectNode notification = notifications.addObject();
+                notification.put("level", "error");
+                notification.putObject("message").put("text", reason);
+            }
+        }
         if (result.getScanStartTime() != null) {
             invocation.put("startTimeUtc", toUtc(result.getScanStartTime()));
         }

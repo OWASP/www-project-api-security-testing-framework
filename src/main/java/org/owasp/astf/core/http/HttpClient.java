@@ -2,8 +2,10 @@ package org.owasp.astf.core.http;
 
 import java.io.FileInputStream;
 import java.io.IOException;
+import java.io.InterruptedIOException;
 import java.net.InetSocketAddress;
 import java.net.Proxy;
+import java.net.SocketTimeoutException;
 import java.security.KeyStore;
 import java.security.SecureRandom;
 import java.security.cert.X509Certificate;
@@ -62,6 +64,15 @@ import okhttp3.ResponseBody;
 public class HttpClient {
     private static final Logger logger = LogManager.getLogger(HttpClient.class);
 
+    // A response is read up to this size. Large enough for big OpenAPI documents, small enough that
+    // a target cannot exhaust the scanner's memory with one endless response.
+    static final long MAX_RESPONSE_BYTES = 20L * 1024 * 1024;
+
+    // The read timeout only limits the gap between two bytes, so a target that keeps sending one
+    // at a time could hold a check until the scan timeout. Longer than connect plus read timeout,
+    // so a slow or silent target still fails with the same read timeout as before.
+    private static final Duration CALL_TIMEOUT = Duration.ofSeconds(90);
+
     private final OkHttpClient client;
     // Same client, minus any configured Basic Auth authenticator and minus cookies — used only
     // by the *NoAuth request variants. Without the authenticator override, a scan configured with
@@ -78,6 +89,9 @@ public class HttpClient {
     private final ScanConfig config;
     private final Map<String, String> defaultHeaders;
     private final Map<String, List<Cookie>> cookieStore = new ConcurrentHashMap<>();
+
+    private volatile boolean requestAttempted;
+    private volatile boolean responseReceived;
 
     // Lazily-built client for HTTP/2 cleartext (h2c) prior-knowledge requests — see postH2c().
     private volatile OkHttpClient h2cClient;
@@ -131,6 +145,7 @@ public class HttpClient {
                 .connectTimeout(Duration.ofSeconds(30))
                 .readTimeout(Duration.ofSeconds(30))
                 .writeTimeout(Duration.ofSeconds(30))
+                .callTimeout(CALL_TIMEOUT)
                 .connectionPool(new ConnectionPool(20, 5, TimeUnit.MINUTES))
                 .cookieJar(new InMemoryCookieJar())
                 .followRedirects(config.isFollowRedirects())
@@ -138,7 +153,13 @@ public class HttpClient {
                 // A network interceptor sees every hop, including followed redirects, after the
                 // cookie jar has added its Cookie header, so it is the one place that can keep
                 // credentials on the target for every request this client sends.
-                .addNetworkInterceptor(this::pinCredentialsToScope);
+                .addNetworkInterceptor(this::pinCredentialsToScope)
+                .addInterceptor(chain -> {
+                    requestAttempted = true;
+                    Response response = chain.proceed(chain.request());
+                    responseReceived = true;
+                    return response;
+                });
 
         // Added after pinCredentialsToScope, so a hop is recorded as it was actually sent. Every
         // client below is derived from this builder and records too.
@@ -573,8 +594,8 @@ public class HttpClient {
     }
 
     private HttpResponse executeClientCertRequest(OkHttpClient certClient, Request request) throws IOException {
-        try (Response response = certClient.newCall(request).execute()) {
-            String body = response.body() != null ? response.body().string() : "";
+        try (Response response = execute(certClient, request)) {
+            String body = readBody(response);
             Map<String, List<String>> responseHeaders = extractHeaders(response);
             return new HttpResponse(response.code(), body, responseHeaders);
         }
@@ -680,8 +701,8 @@ public class HttpClient {
         Request request = createRequest(url, "POST", headers, mediaType, requestBody);
 
         OkHttpClient targetClient = url.startsWith("https://") ? client : h2cClient();
-        try (Response response = targetClient.newCall(request).execute()) {
-            String responseBody = response.body() != null ? response.body().string() : "";
+        try (Response response = execute(targetClient, request)) {
+            String responseBody = readBody(response);
             Map<String, List<String>> responseHeaders = extractHeaders(response);
             return new HttpResponse(response.code(), responseBody, responseHeaders);
         }
@@ -706,9 +727,8 @@ public class HttpClient {
         Request request = createRequest(url, "POST", headers, MediaType.parse("application/grpc"), requestBody);
 
         OkHttpClient targetClient = url.startsWith("https://") ? client : h2cClient();
-        try (Response response = targetClient.newCall(request).execute()) {
-            ResponseBody responseBody = response.body();
-            return responseBody != null ? responseBody.bytes() : new byte[0];
+        try (Response response = execute(targetClient, request)) {
+            return readLimited(response).bytes();
         }
     }
 
@@ -887,8 +907,8 @@ public class HttpClient {
 
                 @Override
                 public void onResponse(Call call, Response response) throws IOException {
-                    try (ResponseBody responseBody = response.body()) {
-                        String body = responseBody != null ? responseBody.string() : "";
+                    try (response) {
+                        String body = readBody(response);
                         Map<String, List<String>> headers = extractHeaders(response);
                         int statusCode = response.code();
 
@@ -1194,11 +1214,8 @@ public class HttpClient {
     }
 
     private String executeRequest(Request request, OkHttpClient callClient) throws IOException {
-        try (Response response = callClient.newCall(request).execute()) {
-            if (response.body() != null) {
-                return response.body().string();
-            }
-            return "";
+        try (Response response = execute(callClient, request)) {
+            return readBody(response);
         }
     }
 
@@ -1214,11 +1231,58 @@ public class HttpClient {
     }
 
     private HttpResponse executeRequestWithStatus(Request request, OkHttpClient callClient) throws IOException {
-        try (Response response = callClient.newCall(request).execute()) {
-            String body = response.body() != null ? response.body().string() : "";
+        try (Response response = execute(callClient, request)) {
+            String body = readBody(response);
             Map<String, List<String>> headers = extractHeaders(response);
             return new HttpResponse(response.code(), body, headers);
         }
+    }
+
+    private static Response execute(OkHttpClient callClient, Request request) throws IOException {
+        try {
+            return callClient.newCall(request).execute();
+        } catch (InterruptedIOException e) {
+            throw callTimeoutAsReadTimeout(e);
+        }
+    }
+
+    /**
+     * OkHttp reports the call timeout as a plain InterruptedIOException, which checks take for the
+     * scan being cancelled. It is the target being slow, like a read timeout, so report it as one.
+     */
+    private static IOException callTimeoutAsReadTimeout(InterruptedIOException e) {
+        if (e instanceof SocketTimeoutException || !"timeout".equals(e.getMessage())
+                || Thread.currentThread().isInterrupted()) {
+            return e;
+        }
+        SocketTimeoutException timeout = new SocketTimeoutException("call timeout");
+        timeout.initCause(e);
+        return timeout;
+    }
+
+    private static String readBody(Response response) throws IOException {
+        return readLimited(response).string();
+    }
+
+    private static ResponseBody readLimited(Response response) throws IOException {
+        ResponseBody body;
+        try {
+            // One byte over the limit tells a cut-off body from one that is exactly that size.
+            body = response.peekBody(MAX_RESPONSE_BYTES + 1);
+        } catch (InterruptedIOException e) {
+            throw callTimeoutAsReadTimeout(e);
+        }
+        if (body.contentLength() <= MAX_RESPONSE_BYTES) {
+            return body;
+        }
+        logger.warn("Response from {} is larger than {} MB; only the first part was read",
+                response.request().url().redact(), MAX_RESPONSE_BYTES / (1024 * 1024));
+        return ResponseBody.create(body.source().readByteString(MAX_RESPONSE_BYTES), body.contentType());
+    }
+
+    /** @return true when requests were sent and not one of them got any response */
+    public boolean isTargetUnreachable() {
+        return requestAttempted && !responseReceived;
     }
 
     /**

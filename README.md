@@ -441,7 +441,7 @@ Exit code `1` means findings of **any** severity were found. To fail only on HIG
 
 ### Gate on HIGH/CRITICAL only (not every finding)
 
-Add `--fail-on HIGH`. The scan then exits `1` only when there is a HIGH or CRITICAL finding, and `0` when every finding is MEDIUM or lower. All findings are still written to the report, in any format, so the SARIF upload above is unchanged. Exit code `2` still means a scan error.
+Add `--fail-on HIGH`. The scan then exits `1` only when there is a HIGH or CRITICAL finding, and `0` when every finding is MEDIUM or lower. All findings are still written to the report, in any format, so the SARIF upload above is unchanged. Exit code `2` still means a scan error, or a scan that could not test everything, for example because the target was down or `--timeout` was reached.
 
 ```bash
 java -jar astf.jar -u "$API_URL" --token "$TOKEN" -f SARIF -o results.sarif --fail-on HIGH

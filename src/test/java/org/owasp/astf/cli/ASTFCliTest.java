@@ -125,4 +125,16 @@ class ASTFCliTest {
         assertEquals(0, scan("-c", config.toString()));
         assertEquals(1, scan("-c", config.toString(), "--fail-on", "LOW"));
     }
+
+    @Test
+    @DisplayName("An unreachable target exits 2, not 0, and the report says the scan is incomplete")
+    void unreachableTargetExitsTwo() throws IOException {
+        server.shutdown();
+
+        assertEquals(2, scan());
+
+        JsonNode root = new ObjectMapper().readTree(report.toFile());
+        assertFalse(root.get("scanComplete").asBoolean());
+        assertEquals(1, root.get("incompleteReasons").size());
+    }
 }

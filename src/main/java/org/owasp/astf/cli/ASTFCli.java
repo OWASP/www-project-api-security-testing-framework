@@ -60,7 +60,7 @@ import picocli.CommandLine.Option;
  * Exit codes:
  *   0  No finding at or above the --fail-on severity
  *   1  At least one finding at or above the --fail-on severity
- *   2  Configuration or scan error
+ *   2  Configuration or scan error, or an incomplete scan with no such finding
  *
  * Endpoint input precedence (highest to lowest):
  *   1. --endpoints-file (CLI flag)
@@ -244,8 +244,12 @@ public class ASTFCli implements Callable<Integer> {
             writeReport(result, config);
             printEvidenceFiles(config, evidenceLog);
 
-            // Exit code: 0 = nothing at or above --fail-on, 1 = at least one finding at or above it, 2 = error
-            return result.countFindingsAtOrAbove(config.getFailOnSeverity()) > 0 ? 1 : 0;
+            // Exit code: 0 = nothing at or above --fail-on, 1 = at least one finding at or above it, 2 = error.
+            // An incomplete scan must not exit 0: "nothing found" is only true of what was tested.
+            if (result.countFindingsAtOrAbove(config.getFailOnSeverity()) > 0) {
+                return 1;
+            }
+            return result.isComplete() ? 0 : 2;
 
         } catch (IllegalArgumentException e) {
             System.err.println("Configuration error: " + e.getMessage());
@@ -409,10 +413,14 @@ public class ASTFCli implements Callable<Integer> {
 
     private void printResults(ScanResult result, ScanConfig config) {
         System.out.println("=".repeat(60));
-        System.out.println("SCAN COMPLETE");
+        System.out.println(result.isComplete() ? "SCAN COMPLETE" : "SCAN INCOMPLETE");
         System.out.println("=".repeat(60));
         System.out.printf("Target:          %s%n", result.getTargetUrl());
         System.out.printf("Total Findings:  %d%n", result.getTotalFindingsCount());
+
+        for (String reason : result.getIncompleteReasons()) {
+            System.err.println("Scan incomplete: " + reason);
+        }
 
         Map<Severity, Long> summary = result.getSeveritySummary();
         System.out.println();

@@ -40,6 +40,11 @@ public class JsonReportGenerator implements ReportGenerator {
                 ? result.getScanStartTime().format(FORMATTER) : "");
         root.put("scanEndTime", result.getScanEndTime() != null
                 ? result.getScanEndTime().format(FORMATTER) : "");
+        root.put("scanComplete", result.isComplete());
+        if (!result.isComplete()) {
+            ArrayNode reasons = root.putArray("incompleteReasons");
+            result.getIncompleteReasons().forEach(reasons::add);
+        }
         root.put("totalFindings", result.getTotalFindingsCount());
 
         // Severity summary
