@@ -13,6 +13,7 @@ import org.owasp.astf.core.http.HttpResponse;
 import java.io.IOException;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.anyMap;
@@ -355,5 +356,53 @@ class EndpointDiscoveryServiceTest {
                 "no security requirement anywhere on this operation means it is public");
         assertTrue(find(endpoints, "POST", "/books/v1").isRequiresAuthentication());
         assertTrue(find(endpoints, "GET", "/me").isRequiresAuthentication());
+    }
+
+    private List<String> pathsFromSpec(String target, String head) throws IOException {
+        config.setTargetUrl(target);
+        when(httpClient.getWithStatus(anyString(), anyMap()))
+                .thenReturn(ok("{" + head + ",\"paths\":{\"/pets\":{\"get\":{}}}}"));
+        return discoveryService.discoverEndpoints().stream().map(EndpointInfo::getPath).toList();
+    }
+
+    @Test
+    @DisplayName("Should put the specification's base path in front of its routes (regression)")
+    void testSpecBasePathIsUsed() throws IOException {
+        String target = "https://api.example.com";
+        assertEquals(List.of("/api/v3/pets"),
+                pathsFromSpec(target, "\"openapi\":\"3.1.0\",\"servers\":[{\"url\":\"/api/v3/\"}]"));
+        assertEquals(List.of("/v2/pets"), pathsFromSpec(target,
+                "\"openapi\":\"3.0.0\",\"servers\":[{\"url\":\"https://api.example.com:443/{v}\",\"variables\":{\"v\":{\"default\":\"v2\"}}}]"));
+        assertEquals(List.of("/v1/pets"), pathsFromSpec(target, "\"swagger\":\"2.0\",\"basePath\":\"/v1\""));
+        assertEquals(List.of("/pets"), pathsFromSpec(target, "\"swagger\":\"2.0\",\"basePath\":\"/\""));
+    }
+
+    @Test
+    @DisplayName("Should not use a base path of another host, or add one to a target URL that has a path")
+    void testSpecBasePathIsNotUsed() throws IOException {
+        assertEquals(List.of("/pets"), pathsFromSpec("http://localhost:8080",
+                "\"openapi\":\"3.0.0\",\"servers\":[{\"url\":\"https://api.example.com/v1\"}]"));
+        assertEquals(List.of("/pets"), pathsFromSpec("https://api.example.com/v1",
+                "\"openapi\":\"3.0.0\",\"servers\":[{\"url\":\"/v1\"}]"));
+        assertEquals(List.of("/pets"), pathsFromSpec("https://api.example.com",
+                "\"openapi\":\"3.0.0\",\"servers\":[{\"url\":\"https://bad host/v1\"}]"));
+    }
+
+    @Test
+    @DisplayName("Should guess paths concurrently, but never more than --threads at once")
+    void testGuessesAreConcurrentAndBounded() throws IOException {
+        config.setThreads(4);
+        AtomicInteger active = new AtomicInteger();
+        AtomicInteger peak = new AtomicInteger();
+        when(httpClient.getWithStatus(anyString(), anyMap())).thenAnswer(call -> {
+            peak.accumulateAndGet(active.incrementAndGet(), Math::max);
+            Thread.sleep(5);
+            active.decrementAndGet();
+            return notFound();
+        });
+
+        discoveryService.discoverEndpoints();
+
+        assertTrue(peak.get() > 1 && peak.get() <= 4, "peak was " + peak.get());
     }
 }

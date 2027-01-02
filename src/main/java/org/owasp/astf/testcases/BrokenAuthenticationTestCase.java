@@ -1150,10 +1150,14 @@ public class BrokenAuthenticationTestCase implements TestCase {
      */
     private byte[] fetchRsaPublicKeyBytes(EndpointInfo endpoint, HttpClient httpClient) {
         String baseUrl = endpoint.getBaseUrl() != null ? endpoint.getBaseUrl() : "";
-        byte[] cached = jwksCache.computeIfAbsent(baseUrl, url -> {
-            byte[] result = fetchRsaPublicKeyBytesUncached(url, httpClient);
-            return result != null ? result : JWKS_NOT_FOUND;
-        });
+        byte[] cached = jwksCache.get(baseUrl);
+        if (cached == null) {
+            // Not computeIfAbsent: it holds a monitor during the requests, which pins the virtual
+            // thread's carrier on Java 21. A race only repeats the lookup.
+            byte[] result = fetchRsaPublicKeyBytesUncached(baseUrl, httpClient);
+            cached = result != null ? result : JWKS_NOT_FOUND;
+            jwksCache.put(baseUrl, cached);
+        }
         return cached == JWKS_NOT_FOUND ? null : cached;
     }
 

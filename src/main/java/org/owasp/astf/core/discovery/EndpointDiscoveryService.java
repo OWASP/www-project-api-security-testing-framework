@@ -1,6 +1,8 @@
 package org.owasp.astf.core.discovery;
 
 import java.io.IOException;
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -10,6 +12,10 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Semaphore;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -17,6 +23,7 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.owasp.astf.core.EndpointInfo;
 import org.owasp.astf.core.config.ScanConfig;
+import org.owasp.astf.core.evidence.EvidenceLog;
 import org.owasp.astf.core.http.HttpClient;
 import org.owasp.astf.core.http.HttpResponse;
 import org.owasp.astf.core.http.SoftNotFoundDetector;
@@ -332,6 +339,8 @@ public class EndpointDiscoveryService {
         try {
             JsonNode root = objectMapper.readTree(specJson);
 
+            String basePath = specBasePath(root);
+
             // Determine if this is Swagger 2.0 or OpenAPI 3.x
             boolean isSwagger2 = root.has("swagger") && root.get("swagger").asText().startsWith("2");
 
@@ -340,7 +349,7 @@ public class EndpointDiscoveryService {
                 JsonNode paths = root.path("paths");
                 if (paths.isObject()) {
                     paths.properties().forEach(entry -> {
-                        String path = entry.getKey();
+                        String path = basePath + entry.getKey();
                         JsonNode pathItem = entry.getValue();
 
                         pathItem.properties().forEach(methodEntry -> {
@@ -360,7 +369,7 @@ public class EndpointDiscoveryService {
                 JsonNode paths = root.path("paths");
                 if (paths.isObject()) {
                     paths.properties().forEach(entry -> {
-                        String path = entry.getKey();
+                        String path = basePath + entry.getKey();
                         JsonNode pathItem = entry.getValue();
 
                         pathItem.properties().forEach(methodEntry -> {
@@ -387,6 +396,53 @@ public class EndpointDiscoveryService {
         }
 
         return endpoints;
+    }
+
+    /**
+     * The path that the specification puts in front of every route: {@code basePath} in Swagger 2.0,
+     * the first {@code servers} entry in OpenAPI 3.x. Without it every request misses the API and
+     * gets a 404. Empty when the target URL already has a path, because the user then chose the
+     * base, or when the specification describes another host, whose layout may differ.
+     */
+    private String specBasePath(JsonNode root) {
+        URI target;
+        URI server;
+        try {
+            target = new URI(config.getTargetUrl());
+            if (root.has("swagger")) {
+                String host = root.path("host").asText("");
+                String path = root.path("basePath").asText("");
+                server = new URI(host.isEmpty() ? path : target.getScheme() + "://" + host + path);
+            } else {
+                JsonNode first = root.path("servers").path(0);
+                String url = first.path("url").asText("");
+                for (Map.Entry<String, JsonNode> variable : first.path("variables").properties()) {
+                    url = url.replace("{" + variable.getKey() + "}", variable.getValue().path("default").asText(""));
+                }
+                server = new URI(url);
+            }
+        } catch (URISyntaxException e) {
+            logger.warn("Ignoring the specification's server URL: {}", e.getMessage());
+            return "";
+        }
+
+        String basePath = server.getRawPath() == null ? "" : server.getRawPath().replaceAll("/+$", "");
+        String targetPath = target.getRawPath() == null ? "" : target.getRawPath();
+        if (!basePath.startsWith("/") || !targetPath.replace("/", "").isEmpty()) {
+            return "";
+        }
+        if (server.getHost() != null
+                && !(server.getHost().equalsIgnoreCase(target.getHost()) && port(server) == port(target))) {
+            logger.warn("The specification is for {}, not the target, so its base path {} is not used. If the " +
+                    "target serves the API there too, add it to the target URL.", server.getHost(), basePath);
+            return "";
+        }
+        logger.info("Using the specification's base path {}", basePath);
+        return basePath;
+    }
+
+    private static int port(URI uri) {
+        return uri.getPort() != -1 ? uri.getPort() : "https".equalsIgnoreCase(uri.getScheme()) ? 443 : 80;
     }
 
     /**
@@ -451,6 +507,34 @@ public class EndpointDiscoveryService {
     }
 
     /**
+     * Requests the guessed paths concurrently, at most {@code --threads} at a time: one by one, the
+     * 160 guesses take 160 round trips before the scan starts. A path whose request failed is absent.
+     */
+    private Map<String, HttpResponse> fetchAll(List<String> paths) {
+        Map<String, HttpResponse> responses = new ConcurrentHashMap<>();
+        Semaphore limiter = new Semaphore(Math.max(1, config.getThreads()));
+        try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            for (String path : paths) {
+                executor.execute(() -> {
+                    limiter.acquireUninterruptibly();
+                    // The attribution is per thread, so the caller's does not reach this one
+                    try (EvidenceLog.Attribution ignored = EvidenceLog.attribute("discovery", null)) {
+                        HttpResponse response = httpClient.getWithStatus(config.getTargetUrl() + path, Map.of());
+                        if (response != null) {
+                            responses.put(path, response);
+                        }
+                    } catch (Exception e) {
+                        logger.debug("Error testing path {}: {}", path, e.getMessage());
+                    } finally {
+                        limiter.release();
+                    }
+                });
+            }
+        }
+        return responses;
+    }
+
+    /**
      * Explores common API root paths to find valid API endpoints.
      *
      * @return List of endpoints discovered from root paths
@@ -458,14 +542,14 @@ public class EndpointDiscoveryService {
     private List<EndpointInfo> exploreApiRoots() {
         List<EndpointInfo> endpoints = new ArrayList<>();
 
+        Map<String, HttpResponse> responses = fetchAll(COMMON_API_ROOTS);
         for (String rootPath : COMMON_API_ROOTS) {
             try {
                 String url = config.getTargetUrl() + rootPath;
-                logger.debug("Testing API root path: {}", url);
 
                 // Gate on the status code, not just a non-empty body: a 404/error page has a
                 // body too, and would otherwise make every generic guess look like a hit.
-                HttpResponse httpResponse = httpClient.getWithStatus(url, Map.of());
+                HttpResponse httpResponse = responses.get(rootPath);
                 String response = httpResponse != null ? httpResponse.getBody() : null;
 
                 if (httpResponse != null && httpResponse.isSuccess() && response != null && !response.isEmpty()
@@ -512,20 +596,22 @@ public class EndpointDiscoveryService {
         List<EndpointInfo> endpoints = new ArrayList<>();
 
         // Combine API roots with common resources
+        Map<String, HttpResponse> responses = fetchAll(COMMON_API_ROOTS.stream()
+                .flatMap(root -> COMMON_RESOURCES.stream().map(resource -> root + "/" + resource))
+                .toList());
         for (String rootPath : COMMON_API_ROOTS) {
             for (String resource : COMMON_RESOURCES) {
                 String resourcePath = rootPath + "/" + resource;
 
                 try {
                     String url = config.getTargetUrl() + resourcePath;
-                    logger.debug("Testing resource path: {}", url);
 
                     // Gate on the status code rather than sniffing the body for the words
                     // "error"/"not found"/"404" — those substring checks both miss real 404
                     // pages that don't happen to say those exact words, and can reject a
                     // legitimate 200 response whose JSON payload happens to contain them
                     // (e.g. a field literally named "error").
-                    HttpResponse httpResponse = httpClient.getWithStatus(url, Map.of());
+                    HttpResponse httpResponse = responses.get(resourcePath);
                     String response = httpResponse != null ? httpResponse.getBody() : null;
 
                     if (httpResponse != null && httpResponse.isSuccess() && response != null && !response.isEmpty()

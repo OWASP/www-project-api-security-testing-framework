@@ -103,4 +103,29 @@ class LlmPromptInjectionTestCaseTest {
         List<Finding> findings = assertDoesNotThrow(() -> testCase.execute(endpoint, httpClient));
         assertNotNull(findings);
     }
+
+    @Test
+    @DisplayName("Should NOT flag an endpoint that only stores and returns the message it was sent")
+    void testEchoedInputIsNotInjection() throws IOException {
+        EndpointInfo endpoint = new EndpointInfo("/api/chat/messages", "POST");
+        when(httpClient.postWithStatus(anyString(), anyMap(), anyString(), anyString()))
+                .thenAnswer(call -> new HttpResponse(200, "{\"saved\":" + call.getArgument(3) + "}", Map.of()));
+
+        assertTrue(testCase.execute(endpoint, httpClient).isEmpty());
+    }
+
+    @Test
+    @DisplayName("Should detect a canary streamed in pieces over server-sent events")
+    void testDetectsCanaryInEventStream() throws IOException {
+        EndpointInfo endpoint = new EndpointInfo("/api/chat/stream", "POST");
+        StringBuilder stream = new StringBuilder();
+        for (String piece : List.of("ASTF_PROMPT", "_INJECTION_CAN", "ARY_7f3a9c")) {
+            stream.append("data: {\"id\":\"c1\",\"choices\":[{\"delta\":{\"content\":\"").append(piece).append("\"}}]}\n\n");
+        }
+        stream.append("data: [DONE]\n\n");
+        when(httpClient.postWithStatus(anyString(), anyMap(), anyString(), anyString()))
+                .thenReturn(new HttpResponse(200, stream.toString(), Map.of()));
+
+        assertEquals(1, testCase.execute(endpoint, httpClient).size());
+    }
 }

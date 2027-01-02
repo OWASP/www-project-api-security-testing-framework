@@ -9,6 +9,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Semaphore;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -186,6 +187,7 @@ public class Scanner {
             // documented as controlling concurrency but was previously never actually applied.
             int maxConcurrency = Math.max(1, config.getThreads());
             Semaphore concurrencyLimiter = new Semaphore(maxConcurrency);
+            AtomicBoolean timedOut = new AtomicBoolean();
             try {
                 List<CompletableFuture<Void>> futures = new ArrayList<>();
 
@@ -210,7 +212,10 @@ public class Scanner {
                                 }
                                 // Decided here, not from the interrupt flag in finally: an interrupt
                                 // that arrives after execute() returned does not undo a finished task.
-                                finished = true;
+                                // After the timeout it is different: checks swallow the IOException of an
+                                // interrupted request and return normally, having tested only a part.
+                                finished = !timedOut.get();
+                                abandoned = !finished;
 
                                 if (!testFindings.isEmpty()) {
                                     synchronized (findings) {
@@ -260,6 +265,7 @@ public class Scanner {
                                 ? timeoutMillisOverride
                                 : TimeUnit.MINUTES.toMillis(config.getTimeoutMinutes()), TimeUnit.MILLISECONDS)
                         .exceptionally(ex -> {
+                            timedOut.set(true);
                             logger.warn("Scan interrupted or timed out before completion: {}", ex.getMessage());
                             return null;
                         })

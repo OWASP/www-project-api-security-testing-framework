@@ -22,6 +22,9 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 @DisplayName("Scanner Tests")
 class ScannerTest {
@@ -377,5 +380,38 @@ class ScannerTest {
         config.setDiscoveryEnabled(false);
         config.setTimeoutMinutes(1);
         return config;
+    }
+
+    @Test
+    @DisplayName("A check that swallows the timeout's interrupt and returns normally is still cut short")
+    void testCheckThatSwallowsInterruptIsAbandoned() {
+        TestCase swallowing = mock(TestCase.class);
+        when(swallowing.getId()).thenReturn("SWALLOW");
+        try {
+            when(swallowing.execute(any(), any())).thenAnswer(call -> {
+                try {
+                    Thread.sleep(30_000);
+                } catch (InterruptedException e) {
+                    // What a check does with the IOException of an interrupted request
+                }
+                return List.of();
+            });
+        } catch (IOException e) {
+            throw new AssertionError(e);
+        }
+        TestCaseRegistry custom = new TestCaseRegistry() {
+            @Override
+            public List<TestCase> getEnabledTestCases(ScanConfig cfg) {
+                return List.of(swallowing);
+            }
+        };
+        ScanConfig config = buildConfig();
+        config.addEndpoint(new EndpointInfo("/api/a", "GET"));
+
+        Scanner scanner = new Scanner(config, custom);
+        scanner.setTimeoutMillisForTesting(300);
+
+        assertFalse(scanner.scan().isComplete());
+        assertEquals(1, scanner.getAbandonedTasks());
     }
 }
