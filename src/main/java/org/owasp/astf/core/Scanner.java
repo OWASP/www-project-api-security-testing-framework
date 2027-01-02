@@ -247,7 +247,7 @@ public class Scanner {
                 }
 
                 // Wait for all tasks to complete or timeout
-                CompletableFuture.allOf(futures.toArray(new CompletableFuture[0]))
+                CompletableFuture.allOf(futures.toArray(new CompletableFuture<?>[0]))
                         .orTimeout(timeoutMillisOverride >= 0
                                 ? timeoutMillisOverride
                                 : TimeUnit.MINUTES.toMillis(config.getTimeoutMinutes()), TimeUnit.MILLISECONDS)

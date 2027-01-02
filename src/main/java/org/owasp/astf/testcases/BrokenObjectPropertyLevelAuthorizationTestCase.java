@@ -417,7 +417,7 @@ public class BrokenObjectPropertyLevelAuthorizationTestCase implements TestCase 
             return null;
         }
         boolean sawIdentityField = false;
-        var fields = node.fields();
+        var fields = node.properties().iterator();
         while (fields.hasNext()) {
             var field = fields.next();
             JsonNode value = field.getValue();

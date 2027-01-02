@@ -339,11 +339,11 @@ public class EndpointDiscoveryService {
                 // Parse Swagger 2.0
                 JsonNode paths = root.path("paths");
                 if (paths.isObject()) {
-                    paths.fields().forEachRemaining(entry -> {
+                    paths.properties().forEach(entry -> {
                         String path = entry.getKey();
                         JsonNode pathItem = entry.getValue();
 
-                        pathItem.fields().forEachRemaining(methodEntry -> {
+                        pathItem.properties().forEach(methodEntry -> {
                             String method = methodEntry.getKey().toUpperCase();
                             // Skip non-HTTP method fields
                             if (Arrays.asList("GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS")
@@ -359,11 +359,11 @@ public class EndpointDiscoveryService {
                 // Parse OpenAPI 3.x
                 JsonNode paths = root.path("paths");
                 if (paths.isObject()) {
-                    paths.fields().forEachRemaining(entry -> {
+                    paths.properties().forEach(entry -> {
                         String path = entry.getKey();
                         JsonNode pathItem = entry.getValue();
 
-                        pathItem.fields().forEachRemaining(methodEntry -> {
+                        pathItem.properties().forEach(methodEntry -> {
                             String method = methodEntry.getKey().toUpperCase();
                             // Skip non-HTTP method fields
                             if (Arrays.asList("GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS")

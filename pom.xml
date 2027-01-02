@@ -148,6 +148,15 @@
                 <configuration>
                     <source>${java.version}</source>
                     <target>${java.version}</target>
+                    <showWarnings>true</showWarnings>
+                    <compilerArgs>
+                        <!-- Every javac lint check is on, with two exceptions:
+                             -processing: "no processor claimed these annotations" is noise, since the
+                                          build runs no annotation processors.
+                             -try: a try-with-resources whose resource is never read is used on purpose,
+                                   to scope evidence-log attribution (Scanner) and to close test servers. -->
+                        <arg>-Xlint:all,-processing,-try</arg>
+                    </compilerArgs>
                 </configuration>
             </plugin>
             <plugin>

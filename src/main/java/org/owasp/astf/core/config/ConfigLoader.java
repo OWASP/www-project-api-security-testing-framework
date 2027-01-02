@@ -274,7 +274,7 @@ public class ConfigLoader {
         // Headers
         if (root.has("headers") && root.get("headers").isObject()) {
             JsonNode headers = root.get("headers");
-            headers.fields().forEachRemaining(entry -> {
+            headers.properties().forEach(entry -> {
                 config.addHeader(entry.getKey(), entry.getValue().asText());
             });
         }

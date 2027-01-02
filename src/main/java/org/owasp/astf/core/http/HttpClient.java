@@ -118,6 +118,10 @@ public class HttpClient {
         this(config, null, transport);
     }
 
+    // The constructor hands this::pinCredentialsToScope (a private method) to OkHttp as a network
+    // interceptor. OkHttp only calls it when a request is sent, after construction has finished,
+    // so the partly built object is never used.
+    @SuppressWarnings("this-escape")
     HttpClient(ScanConfig config, EvidenceLog evidenceLog,
                java.util.function.Consumer<OkHttpClient.Builder> transport) {
         this.config = config;

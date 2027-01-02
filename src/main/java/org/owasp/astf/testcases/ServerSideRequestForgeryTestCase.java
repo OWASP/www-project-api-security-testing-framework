@@ -388,7 +388,7 @@ public class ServerSideRequestForgeryTestCase implements TestCase {
 
     private List<String> urlShapedFields(ObjectNode body) {
         List<String> names = new ArrayList<>();
-        Iterator<Map.Entry<String, JsonNode>> fields = body.fields();
+        Iterator<Map.Entry<String, JsonNode>> fields = body.properties().iterator();
         while (fields.hasNext()) {
             Map.Entry<String, JsonNode> entry = fields.next();
             if (isUrlShapedField(entry.getKey()) || looksLikeHttpUrl(entry.getValue())) {
